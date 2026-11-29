@@ -394,7 +394,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.9.2";
+    public const string CurrentVersion = "1.9.3";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -892,26 +892,75 @@ public class MainForm : Form
         FormClosing += (_, _) => SaveSession();
     }
 
+    private static string DetectClientProxyDirective()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+            string? server = key?.GetValue("ProxyServer")?.ToString();
+            if (!string.IsNullOrWhiteSpace(server))
+            {
+                // Формат может быть "127.0.0.1:10809" или "http=127.0.0.1:10809;socks=127.0.0.1:10808"
+                string? httpPart = null;
+                string? socksPart = null;
+
+                if (server.Contains('='))
+                {
+                    foreach (var part in server.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = part.Split('=', 2);
+                        if (kv.Length != 2) continue;
+                        if (kv[0].Equals("http", StringComparison.OrdinalIgnoreCase)) httpPart = kv[1].Trim();
+                        else if (kv[0].Equals("socks", StringComparison.OrdinalIgnoreCase)) socksPart = kv[1].Trim();
+                    }
+                }
+                else
+                {
+                    httpPart = server.Trim();
+                }
+
+                if (!string.IsNullOrEmpty(httpPart) && !string.IsNullOrEmpty(socksPart))
+                    return $"PROXY {httpPart}; SOCKS5 {socksPart}";
+                if (!string.IsNullOrEmpty(httpPart))
+                    return $"PROXY {httpPart}";
+                if (!string.IsNullOrEmpty(socksPart))
+                    return $"SOCKS5 {socksPart}";
+            }
+        }
+        catch { }
+
+        return "PROXY 127.0.0.1:10809; SOCKS5 127.0.0.1:10808";
+    }
+
     private string BuildProxyArgument()
     {
         if (!_settings.ProxyMode.Equals("proxy", StringComparison.OrdinalIgnoreCase))
             return "--no-proxy-server ";
 
-        string rawAddr = (_settings.ProxyAddress ?? "").Trim();
-        if (string.IsNullOrEmpty(rawAddr))
-            return "";
-
         string pacProxyDirective;
-        if (rawAddr.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
-            pacProxyDirective = "SOCKS5 " + rawAddr["socks5://".Length..];
-        else if (rawAddr.StartsWith("socks://", StringComparison.OrdinalIgnoreCase))
-            pacProxyDirective = "SOCKS " + rawAddr["socks://".Length..];
-        else if (rawAddr.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-            pacProxyDirective = "PROXY " + rawAddr["http://".Length..];
-        else if (rawAddr.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            pacProxyDirective = "HTTPS " + rawAddr["https://".Length..];
+        string preset = (_settings.ProxyPreset ?? "happ").ToLowerInvariant();
+
+        if (preset == "happ" || preset == "incy")
+        {
+            pacProxyDirective = DetectClientProxyDirective();
+        }
         else
-            pacProxyDirective = "SOCKS5 " + rawAddr;
+        {
+            string rawAddr = (_settings.ProxyAddress ?? "").Trim();
+            if (string.IsNullOrEmpty(rawAddr))
+                return "";
+
+            if (rawAddr.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
+                pacProxyDirective = "SOCKS5 " + rawAddr["socks5://".Length..];
+            else if (rawAddr.StartsWith("socks://", StringComparison.OrdinalIgnoreCase))
+                pacProxyDirective = "SOCKS " + rawAddr["socks://".Length..];
+            else if (rawAddr.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                pacProxyDirective = "PROXY " + rawAddr["http://".Length..];
+            else if (rawAddr.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                pacProxyDirective = "HTTPS " + rawAddr["https://".Length..];
+            else
+                pacProxyDirective = "PROXY " + rawAddr + "; SOCKS5 " + rawAddr;
+        }
 
         var domains = (_settings.ProxyDomains ?? "")
             .Split(new[] { '\r', '\n', ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
@@ -2805,6 +2854,7 @@ public class MainForm : Form
         string prInclude = _settings.ProxyRoutingMode == "include" ? "selected" : "";
 
         string proxyPanelDisplay = _settings.ProxyMode == "proxy" ? "block" : "none";
+        string customAddrDisplay = _settings.ProxyPreset == "custom" ? "inline-block" : "none";
         string domainsBoxDisplay = _settings.ProxyRoutingMode == "all" ? "none" : "block";
         string domainsLabel = _settings.ProxyRoutingMode == "include"
             ? "Сайты, которые пойдут ЧЕРЕЗ ВПН (остальные — напрямую):"
@@ -2921,16 +2971,16 @@ public class MainForm : Form
               <div id="proxyDetails" style="display:{{proxyPanelDisplay}};">
                 <div class="row">
                   <div>
-                    <div class="title">Клиент / адрес прокси</div>
-                    <div class="desc">Выберите пресет клиента или укажите свой локальный порт</div>
+                    <div class="title">Клиент прокси</div>
+                    <div class="desc">Для Happ и Incy порт определяется автоматически</div>
                   </div>
-                  <div style="display:flex; gap:8px; align-items:center;">
+                  <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
                     <select id="proxyPreset" onchange="onPresetChange()">
                       <option value="happ" {{ppHapp}}>Happ</option>
                       <option value="incy" {{ppIncy}}>Incy</option>
                       <option value="custom" {{ppCustom}}>Свой прокси</option>
                     </select>
-                    <input id="proxyAddress" class="txt" type="text" value="{{safeProxyAddr}}" placeholder="socks5://127.0.0.1:10808">
+                    <input id="proxyAddress" class="txt" style="display:{{customAddrDisplay}}; width:195px;" type="text" value="{{safeProxyAddr}}" placeholder="http://127.0.0.1:10809">
                   </div>
                 </div>
 
@@ -3079,8 +3129,7 @@ public class MainForm : Form
             function onPresetChange() {
               const p = document.getElementById('proxyPreset').value;
               const addr = document.getElementById('proxyAddress');
-              if (p === 'happ') addr.value = 'socks5://127.0.0.1:10808';
-              else if (p === 'incy') addr.value = 'socks5://127.0.0.1:10808';
+              addr.style.display = p === 'custom' ? 'inline-block' : 'none';
               applyProxySettings(false);
             }
 

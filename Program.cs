@@ -166,6 +166,46 @@ public static class VectorIcons
                 }
                 break;
 
+            case "mic":
+                using (var capsule = UiShape.CreateRoundedRect(new RectangleF(cx - 2.3f, cy - 5.6f, 4.6f, 7.2f), 2.3f))
+                    g.DrawPath(pen, capsule);
+                g.DrawArc(pen, cx - 4.4f, cy - 2.6f, 8.8f, 6.8f, 0f, 180f);
+                g.DrawLine(pen, cx, cy + 4.2f, cx, cy + 6.0f);
+                g.DrawLine(pen, cx - 2.5f, cy + 6.0f, cx + 2.5f, cy + 6.0f);
+                break;
+
+            case "cam":
+                using (var body = UiShape.CreateRoundedRect(new RectangleF(cx - 5.8f, cy - 3.6f, 8.0f, 7.2f), 1.8f))
+                    g.DrawPath(pen, body);
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(cx + 2.4f, cy - 1.4f),
+                    new PointF(cx + 5.8f, cy - 3.2f),
+                    new PointF(cx + 5.8f, cy + 3.2f),
+                    new PointF(cx + 2.4f, cy + 1.4f)
+                });
+                break;
+
+            case "geo":
+                g.DrawArc(pen, cx - 4.4f, cy - 5.6f, 8.8f, 8.8f, 150f, 240f);
+                g.DrawLine(pen, cx - 3.8f, cy + 0.8f, cx, cy + 5.8f);
+                g.DrawLine(pen, cx + 3.8f, cy + 0.8f, cx, cy + 5.8f);
+                g.DrawEllipse(pen, cx - 1.5f, cy - 2.7f, 3.0f, 3.0f);
+                break;
+
+            case "shield":
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx, cy - 5.8f),
+                    new PointF(cx + 4.8f, cy - 3.8f),
+                    new PointF(cx + 4.4f, cy + 1.2f),
+                    new PointF(cx, cy + 5.8f),
+                    new PointF(cx - 4.4f, cy + 1.2f),
+                    new PointF(cx - 4.8f, cy - 3.8f),
+                    new PointF(cx, cy - 5.8f)
+                });
+                break;
+
             case "plus":
                 g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
                 g.DrawLine(pen, cx, cy - 4.5f, cx, cy + 4.5f);
@@ -308,6 +348,29 @@ public sealed class RoundedPanel : Panel
     }
 }
 
+public sealed class VectorIconBox : Control
+{
+    public string IconName { get; set; } = "shield";
+    public Color CircleColor { get; set; } = Color.FromArgb(38, 42, 62);
+    public Color ParentBgColor { get; set; } = Color.FromArgb(26, 27, 32);
+
+    public VectorIconBox()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(ParentBgColor);
+
+        using var brush = new SolidBrush(CircleColor);
+        g.FillEllipse(brush, 1, 1, Width - 3, Height - 3);
+        VectorIcons.Draw(g, IconName, new Rectangle(0, 0, Width, Height), ForeColor);
+    }
+}
+
 public class LinkEntry
 {
     public string Title { get; set; } = "";
@@ -330,11 +393,10 @@ public class BrowserSettings
     public bool AdBlockEnabled { get; set; } = true;
     public bool RestoreSession { get; set; } = true;
 
-    // Настройки ВПН / Прокси
-    public string ProxyMode { get; set; } = "direct"; // direct | proxy
-    public string ProxyPreset { get; set; } = "happ"; // happ | incy | custom
+    public string ProxyMode { get; set; } = "direct";
+    public string ProxyPreset { get; set; } = "happ";
     public string ProxyAddress { get; set; } = "socks5://127.0.0.1:10808";
-    public string ProxyRoutingMode { get; set; } = "all"; // all | exclude | include
+    public string ProxyRoutingMode { get; set; } = "all";
     public string ProxyDomains { get; set; } = "youtube.com\ndiscord.com";
 }
 
@@ -394,8 +456,22 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.9.3";
+    public const string CurrentVersion = "1.10";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -451,9 +527,19 @@ public class MainForm : Form
     private readonly FlowLayoutPanel _downloadsListPanel;
     private readonly List<DownloadEntry> _downloads = new();
 
+    private readonly RoundedPanel _permissionFlyout;
+    private readonly VectorIconBox _permIconBox;
+    private readonly Label _permHostLabel;
+    private readonly Label _permDescLabel;
+    private readonly RoundedButton _permAllowBtn;
+    private readonly RoundedButton _permDenyBtn;
+    private Action<bool>? _pendingPermissionCallback;
+    private readonly HashSet<IntPtr> _styledPopupWindows = new();
+
     private readonly List<TabItem> _tabs = new();
     private readonly Stack<string> _closedTabs = new();
     private readonly HashSet<string> _blockedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, bool> _savedPermissions = new(StringComparer.OrdinalIgnoreCase);
     private int _blockedRequestsCount;
 
     private BrowserLinksConfig _config = new();
@@ -464,6 +550,7 @@ public class MainForm : Form
     private readonly string _historyPath;
     private readonly string _sessionPath;
     private readonly string _blocklistPath;
+    private readonly string _permissionsPath;
 
     private string _lastHistoryUrl = "";
     private DateTime _lastHistoryTime = DateTime.MinValue;
@@ -523,10 +610,12 @@ public class MainForm : Form
         _historyPath = Path.Combine(_dataDir, "history.jsonl");
         _sessionPath = Path.Combine(_dataDir, "session.json");
         _blocklistPath = Path.Combine(_dataDir, "blocklist.txt");
+        _permissionsPath = Path.Combine(_dataDir, "permissions.json");
 
         InitBlocklist();
         LoadSettings();
         LoadLinksConfig();
+        LoadPermissions();
 
         _tabStrip = new Panel
         {
@@ -779,6 +868,104 @@ public class MainForm : Form
         };
         _contentPanel.Controls.Add(_splitDivider);
 
+        // Кастомная плашка запроса разрешений (микрофон, камера, геолокация, буфер обмена и др.)
+        _permissionFlyout = new RoundedPanel
+        {
+            Width = 370,
+            Height = 104,
+            Location = new Point(14, 10),
+            CornerRadius = 15,
+            FillColor = Color.FromArgb(26, 27, 32),
+            BorderColor = AccentColor,
+            OuterBgColor = BgWindow,
+            Visible = false
+        };
+
+        _permIconBox = new VectorIconBox
+        {
+            Location = new Point(14, 16),
+            Width = 32,
+            Height = 32,
+            ForeColor = AccentColor
+        };
+
+        _permHostLabel = new Label
+        {
+            Location = new Point(56, 13),
+            Width = 266,
+            Height = 19,
+            ForeColor = TextPrimary,
+            BackColor = Color.FromArgb(26, 27, 32),
+            Font = new Font("Segoe UI Semibold", 9.5f),
+            AutoEllipsis = true
+        };
+
+        _permDescLabel = new Label
+        {
+            Location = new Point(56, 33),
+            Width = 296,
+            Height = 18,
+            ForeColor = TextMuted,
+            BackColor = Color.FromArgb(26, 27, 32),
+            Font = new Font("Segoe UI", 8.5f),
+            AutoEllipsis = true
+        };
+
+        var permCloseBtn = new RoundedButton
+        {
+            IconName = "close",
+            Location = new Point(332, 10),
+            Width = 26,
+            Height = 26,
+            CornerRadius = 8,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = Color.FromArgb(26, 27, 32),
+            HoverBackColor = BgTabActive,
+            ForeColor = TextMuted
+        };
+        permCloseBtn.Click += (_, _) => ResolvePermissionPrompt(false, saveChoice: false);
+
+        _permAllowBtn = new RoundedButton
+        {
+            Text = "Разрешить",
+            Location = new Point(156, 62),
+            Width = 98,
+            Height = 28,
+            CornerRadius = 14,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = AccentColor,
+            HoverBackColor = Color.FromArgb(114, 126, 252),
+            PressedBackColor = Color.FromArgb(80, 92, 225),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI Semibold", 8.5f)
+        };
+        _permAllowBtn.Click += (_, _) => ResolvePermissionPrompt(true, saveChoice: true);
+
+        _permDenyBtn = new RoundedButton
+        {
+            Text = "Блокировать",
+            Location = new Point(260, 62),
+            Width = 96,
+            Height = 28,
+            CornerRadius = 14,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = BgTabActive,
+            HoverBackColor = Color.FromArgb(58, 61, 72),
+            PressedBackColor = Color.FromArgb(40, 42, 50),
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI", 8.5f)
+        };
+        _permDenyBtn.Click += (_, _) => ResolvePermissionPrompt(false, saveChoice: true);
+
+        _permissionFlyout.Controls.Add(_permIconBox);
+        _permissionFlyout.Controls.Add(_permHostLabel);
+        _permissionFlyout.Controls.Add(_permDescLabel);
+        _permissionFlyout.Controls.Add(permCloseBtn);
+        _permissionFlyout.Controls.Add(_permAllowBtn);
+        _permissionFlyout.Controls.Add(_permDenyBtn);
+        _contentPanel.Controls.Add(_permissionFlyout);
+
+        // Всплывающее меню загрузок
         _downloadsFlyout = new RoundedPanel
         {
             Width = 368,
@@ -884,12 +1071,111 @@ public class MainForm : Form
         Controls.Add(navBar);
         Controls.Add(_tabStrip);
 
-        _gcTimer = new System.Windows.Forms.Timer { Interval = 3500 };
+        _gcTimer = new System.Windows.Forms.Timer { Interval = 2000 };
         _gcTimer.Tick += async (_, _) => await OnMaintenanceTickAsync();
         _gcTimer.Start();
 
         Load += async (_, _) => await InitEngineAsync();
         FormClosing += (_, _) => SaveSession();
+    }
+
+    private string _currentPermKey = "";
+
+    private void ShowPermissionPrompt(string host, CoreWebView2PermissionKind kind, Action<bool> onDecision)
+    {
+        _pendingPermissionCallback?.Invoke(false);
+        _pendingPermissionCallback = onDecision;
+        _currentPermKey = $"{host}|{kind}";
+
+        var (icon, text) = kind switch
+        {
+            CoreWebView2PermissionKind.Microphone => ("mic", "Запрашивает доступ к микрофону"),
+            CoreWebView2PermissionKind.Camera => ("cam", "Запрашивает доступ к камере"),
+            CoreWebView2PermissionKind.Geolocation => ("geo", "Запрашивает ваше местоположение"),
+            CoreWebView2PermissionKind.Notifications => ("shield", "Хочет отправлять уведомления"),
+            CoreWebView2PermissionKind.ClipboardRead => ("shield", "Запрашивает чтение буфера обмена"),
+            _ => ("shield", "Запрашивает разрешение в браузере")
+        };
+
+        _permIconBox.IconName = icon;
+        _permIconBox.Invalidate();
+        _permHostLabel.Text = host;
+        _permDescLabel.Text = text;
+        _permissionFlyout.Visible = true;
+        _permissionFlyout.BringToFront();
+    }
+
+    private void ResolvePermissionPrompt(bool allow, bool saveChoice)
+    {
+        _permissionFlyout.Visible = false;
+        if (saveChoice && !string.IsNullOrEmpty(_currentPermKey))
+        {
+            _savedPermissions[_currentPermKey] = allow;
+            SavePermissions();
+        }
+        var cb = _pendingPermissionCallback;
+        _pendingPermissionCallback = null;
+        _currentPermKey = "";
+        cb?.Invoke(allow);
+    }
+
+    private void StyleWebViewPopupWindows()
+    {
+        if (_sharedEnv == null) return;
+        try
+        {
+            var pids = new HashSet<uint>();
+            foreach (var p in _sharedEnv.GetProcessInfos())
+                pids.Add((uint)p.ProcessId);
+
+            if (pids.Count == 0) return;
+
+            EnumWindows((hwnd, _) =>
+            {
+                if (!IsWindowVisible(hwnd) || _styledPopupWindows.Contains(hwnd))
+                    return true;
+
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (!pids.Contains(pid))
+                    return true;
+
+                var cls = new StringBuilder(64);
+                GetClassName(hwnd, cls, cls.Capacity);
+                if (cls.ToString() == "Chrome_WidgetWin_1")
+                {
+                    int round = 2; // DWMWCP_ROUND
+                    int borderCol = 0x00F57063; // #6370F5 в формате BGR
+                    DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
+                    DwmSetWindowAttribute(hwnd, 34, ref borderCol, sizeof(int));
+                    _styledPopupWindows.Add(hwnd);
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    private void LoadPermissions()
+    {
+        try
+        {
+            if (File.Exists(_permissionsPath))
+            {
+                var loaded = JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(_permissionsPath));
+                if (loaded != null)
+                    _savedPermissions = new Dictionary<string, bool>(loaded, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+        catch { }
+    }
+
+    private void SavePermissions()
+    {
+        try
+        {
+            File.WriteAllText(_permissionsPath, JsonSerializer.Serialize(_savedPermissions, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
     }
 
     private static string DetectClientProxyDirective()
@@ -900,7 +1186,6 @@ public class MainForm : Form
             string? server = key?.GetValue("ProxyServer")?.ToString();
             if (!string.IsNullOrWhiteSpace(server))
             {
-                // Формат может быть "127.0.0.1:10809" или "http=127.0.0.1:10809;socks=127.0.0.1:10808"
                 string? httpPart = null;
                 string? socksPart = null;
 
@@ -1263,6 +1548,7 @@ public class MainForm : Form
     {
         _downloadsFlyout.Location = new Point(Math.Max(8, _contentPanel.ClientSize.Width - _downloadsFlyout.Width - 10), 6);
         _downloadsFlyout.BringToFront();
+        if (_permissionFlyout.Visible) _permissionFlyout.BringToFront();
     }
 
     private void UpdateDownloadsButtonIndicator()
@@ -1659,8 +1945,7 @@ public class MainForm : Form
             AdditionalBrowserArguments =
                 $"{proxyArg}" +
                 $"--renderer-process-limit={procLimit} " +
-                "--js-flags=\"--max-old-space-size=256\" " +
-                "--disable-background-networking " +
+                "--js-flags=\"--max-old-space-size=1024\" " +
                 "--disable-component-update " +
                 "--disable-domain-reliability " +
                 "--no-pings"
@@ -1745,6 +2030,37 @@ public class MainForm : Form
         wv.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
         wv.CoreWebView2.Settings.IsStatusBarEnabled = false;
         wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+
+        // Перехват запросов разрешений (микрофон, камера, геолокация и др.) в фирменный UI
+        wv.CoreWebView2.PermissionRequested += (_, e) =>
+        {
+            string host = e.Uri;
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var u))
+                host = u.Host;
+
+            string key = $"{host}|{e.PermissionKind}";
+            if (_savedPermissions.TryGetValue(key, out bool allowed))
+            {
+                e.State = allowed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                e.Handled = true;
+                return;
+            }
+
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            ShowPermissionPrompt(host, e.PermissionKind, allow =>
+            {
+                try
+                {
+                    e.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                }
+                catch { }
+                finally
+                {
+                    deferral.Complete();
+                }
+            });
+        };
 
         wv.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         wv.CoreWebView2.WebResourceRequested += (_, e) =>
@@ -1903,6 +2219,12 @@ public class MainForm : Form
                     _settings.ShowBookmarksBar = msg["set_bookmarks:".Length..] == "1";
                     _bookmarkBar.Visible = _settings.ShowBookmarksBar;
                     SaveSettings();
+                }
+                else if (msg == "reset_permissions")
+                {
+                    _savedPermissions.Clear();
+                    SavePermissions();
+                    MessageBox.Show(this, "Все сохранённые разрешения сайтов сброшены.", "Разрешения", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else if (msg == "check_updates")
                 {
@@ -2098,6 +2420,7 @@ public class MainForm : Form
 
         LayoutWebViews();
         if (_downloadsFlyout.Visible) _downloadsFlyout.BringToFront();
+        if (_permissionFlyout.Visible) _permissionFlyout.BringToFront();
     }
 
     private void LayoutWebViews()
@@ -2136,6 +2459,7 @@ public class MainForm : Form
             }
         }
         if (_downloadsFlyout.Visible) _downloadsFlyout.BringToFront();
+        if (_permissionFlyout.Visible) _permissionFlyout.BringToFront();
     }
 
     private void LayoutTabs()
@@ -2510,6 +2834,8 @@ public class MainForm : Form
 
     private async Task OnMaintenanceTickAsync()
     {
+        StyleWebViewPopupWindows();
+
         int timeout = _settings.SuspendTimeoutSeconds;
         foreach (var tab in _tabs)
         {
@@ -2518,7 +2844,10 @@ public class MainForm : Form
 
             tab.WebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
 
-            if (timeout > 0 && !tab.KeepAlive && !tab.IsSuspended && (DateTime.Now - tab.LastActive).TotalSeconds > timeout)
+            bool isRealtimeApp = tab.Url.Contains("discord.com", StringComparison.OrdinalIgnoreCase) ||
+                                 tab.Url.Contains("web.telegram.org", StringComparison.OrdinalIgnoreCase);
+
+            if (timeout > 0 && !tab.KeepAlive && !isRealtimeApp && !tab.IsSuspended && (DateTime.Now - tab.LastActive).TotalSeconds > timeout)
             {
                 tab.WebView.Visible = false;
                 if (await tab.WebView.CoreWebView2.TrySuspendAsync())
@@ -2534,7 +2863,10 @@ public class MainForm : Form
         if (_settings.RamThresholdMb > 0 && currentMb > _settings.RamThresholdMb)
         {
             var victim = _tabs
-                .Where(t => t != _activeTab && t != _splitTab && !t.KeepAlive && !t.IsSuspended && t.WebView.CoreWebView2 != null)
+                .Where(t => t != _activeTab && t != _splitTab && !t.KeepAlive && !t.IsSuspended &&
+                            !t.Url.Contains("discord.com", StringComparison.OrdinalIgnoreCase) &&
+                            !t.Url.Contains("web.telegram.org", StringComparison.OrdinalIgnoreCase) &&
+                            t.WebView.CoreWebView2 != null)
                 .OrderBy(t => t.LastActive)
                 .FirstOrDefault();
 
@@ -2922,7 +3254,7 @@ public class MainForm : Form
           select:hover, button.btn:hover { border-color: #6370f5; }
           input.txt {
             background: #141519; color: #eceef2; border: 1px solid #343742;
-            border-radius: 999px; padding: 7px 14px; font-size: 13px; outline: none; width: 220px;
+            border-radius: 999px; padding: 7px 14px; font-size: 13px; outline: none; width: 200px;
           }
           input.txt:focus, textarea:focus { border-color: #6370f5; }
           textarea {
@@ -3088,6 +3420,13 @@ public class MainForm : Form
                   <div class="desc">Отображает быстрые ссылки под адресной строкой</div>
                 </div>
                 <input type="checkbox" {{bmChecked}} onchange="window.chrome.webview.postMessage('set_bookmarks:' + (this.checked ? '1' : '0'))">
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Разрешения сайтов</div>
+                  <div class="desc">Сбросить выданные разрешения на микрофон, камеру и геолокацию</div>
+                </div>
+                <button class="btn" onclick="window.chrome.webview.postMessage('reset_permissions')">Сбросить разрешения</button>
               </div>
             </div>
 

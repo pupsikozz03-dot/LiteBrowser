@@ -111,14 +111,20 @@ public sealed class RoundedButton : Control
         if (BorderColor.A > 0)
             UiShape.DrawRounded(g, BorderColor, 1f, rect, CornerRadius);
 
-        var textRect = new Rectangle(TextPadding.Left, TextPadding.Top, Width - TextPadding.Horizontal, Height - TextPadding.Vertical);
+        bool isIconBtn = Width <= 45;
+        var textRect = isIconBtn
+            ? new Rectangle(0, 0, Width, Height)
+            : new Rectangle(TextPadding.Left, TextPadding.Top, Width - TextPadding.Horizontal, Height - TextPadding.Vertical);
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                    (isIconBtn ? TextFormatFlags.NoPadding : TextFormatFlags.EndEllipsis);
+
         TextRenderer.DrawText(
             g,
             Text,
             Font,
             textRect,
             Enabled ? ForeColor : Color.FromArgb(130, 134, 145),
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
+            flags
         );
     }
 }
@@ -217,7 +223,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.8";
+    public const string CurrentVersion = "1.8.1";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]

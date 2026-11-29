@@ -62,12 +62,150 @@ public static class UiShape
     }
 }
 
+public static class VectorIcons
+{
+    public static void Draw(Graphics g, string name, Rectangle bounds, Color color)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+        float cx = bounds.X + bounds.Width / 2f;
+        float cy = bounds.Y + bounds.Height / 2f;
+
+        using var pen = new Pen(color, 1.55f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+
+        switch (name)
+        {
+            case "back":
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx + 2.2f, cy - 4.8f),
+                    new PointF(cx - 2.6f, cy),
+                    new PointF(cx + 2.2f, cy + 4.8f)
+                });
+                break;
+
+            case "forward":
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 2.2f, cy - 4.8f),
+                    new PointF(cx + 2.6f, cy),
+                    new PointF(cx - 2.2f, cy + 4.8f)
+                });
+                break;
+
+            case "reload":
+                var arcRect = new RectangleF(cx - 5.2f, cy - 5.2f, 10.4f, 10.4f);
+                g.DrawArc(pen, arcRect, -45f, 285f);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx + 1.4f, cy - 5.4f),
+                    new PointF(cx + 4.4f, cy - 4.6f),
+                    new PointF(cx + 3.4f, cy - 1.6f)
+                });
+                break;
+
+            case "home":
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 5.6f, cy - 0.5f),
+                    new PointF(cx, cy - 5.4f),
+                    new PointF(cx + 5.6f, cy - 0.5f)
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 4.0f, cy - 1.5f),
+                    new PointF(cx - 4.0f, cy + 5.0f),
+                    new PointF(cx + 4.0f, cy + 5.0f),
+                    new PointF(cx + 4.0f, cy - 1.5f)
+                });
+                break;
+
+            case "downloads":
+                g.DrawLine(pen, cx, cy - 5.2f, cx, cy + 2.2f);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 3.0f, cy - 0.5f),
+                    new PointF(cx, cy + 2.5f),
+                    new PointF(cx + 3.0f, cy - 0.5f)
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 5.0f, cy + 2.8f),
+                    new PointF(cx - 5.0f, cy + 5.2f),
+                    new PointF(cx + 5.0f, cy + 5.2f),
+                    new PointF(cx + 5.0f, cy + 2.8f)
+                });
+                break;
+
+            case "history":
+                g.DrawEllipse(pen, cx - 5.6f, cy - 5.6f, 11.2f, 11.2f);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx, cy - 3.0f),
+                    new PointF(cx, cy + 0.3f),
+                    new PointF(cx + 2.4f, cy + 1.8f)
+                });
+                break;
+
+            case "settings":
+                g.DrawEllipse(pen, cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
+                for (int i = 0; i < 8; i++)
+                {
+                    double ang = i * Math.PI / 4.0;
+                    float cos = (float)Math.Cos(ang);
+                    float sin = (float)Math.Sin(ang);
+                    g.DrawLine(pen,
+                        cx + cos * 4.1f, cy + sin * 4.1f,
+                        cx + cos * 5.8f, cy + sin * 5.8f);
+                }
+                break;
+
+            case "plus":
+                g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
+                g.DrawLine(pen, cx, cy - 4.5f, cx, cy + 4.5f);
+                break;
+
+            case "min":
+                g.DrawLine(pen, cx - 4.5f, cy, cx + 4.5f, cy);
+                break;
+
+            case "max":
+                using (var box = UiShape.CreateRoundedRect(new RectangleF(cx - 4.2f, cy - 4.2f, 8.4f, 8.4f), 1.6f))
+                    g.DrawPath(pen, box);
+                break;
+
+            case "restore":
+                using (var front = UiShape.CreateRoundedRect(new RectangleF(cx - 4.5f, cy - 2.5f, 7.0f, 7.0f), 1.4f))
+                    g.DrawPath(pen, front);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 2.2f, cy - 4.5f),
+                    new PointF(cx + 4.5f, cy - 4.5f),
+                    new PointF(cx + 4.5f, cy + 2.2f)
+                });
+                break;
+
+            case "close":
+                g.DrawLine(pen, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f);
+                g.DrawLine(pen, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f);
+                break;
+        }
+    }
+}
+
 public sealed class RoundedButton : Control
 {
     private bool _hovered;
     private bool _pressed;
 
     public int CornerRadius { get; set; } = 9;
+    public string IconName { get; set; } = "";
     public Color NormalBackColor { get; set; } = Color.FromArgb(27, 28, 32);
     public Color HoverBackColor { get; set; } = Color.FromArgb(38, 40, 46);
     public Color PressedBackColor { get; set; } = Color.FromArgb(48, 50, 58);
@@ -111,21 +249,37 @@ public sealed class RoundedButton : Control
         if (BorderColor.A > 0)
             UiShape.DrawRounded(g, BorderColor, 1f, rect, CornerRadius);
 
-        bool isIconBtn = Width <= 45;
-        var textRect = isIconBtn
+        Color contentColor = Enabled ? ForeColor : Color.FromArgb(130, 134, 145);
+
+        if (!string.IsNullOrEmpty(IconName) && string.IsNullOrEmpty(Text))
+        {
+            VectorIcons.Draw(g, IconName, new Rectangle(0, 0, Width, Height), contentColor);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(IconName))
+        {
+            VectorIcons.Draw(g, IconName, new Rectangle(10, 0, 16, Height), contentColor);
+            var textRect = new Rectangle(28, 0, Width - 34, Height);
+            TextRenderer.DrawText(
+                g,
+                Text,
+                Font,
+                textRect,
+                contentColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
+            );
+            return;
+        }
+
+        bool isCompact = Width <= 45;
+        var stdRect = isCompact
             ? new Rectangle(0, 0, Width, Height)
             : new Rectangle(TextPadding.Left, TextPadding.Top, Width - TextPadding.Horizontal, Height - TextPadding.Vertical);
         var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
-                    (isIconBtn ? TextFormatFlags.NoPadding : TextFormatFlags.EndEllipsis);
+                    (isCompact ? TextFormatFlags.NoPadding : TextFormatFlags.EndEllipsis);
 
-        TextRenderer.DrawText(
-            g,
-            Text,
-            Font,
-            textRect,
-            Enabled ? ForeColor : Color.FromArgb(130, 134, 145),
-            flags
-        );
+        TextRenderer.DrawText(g, Text, Font, stdRect, contentColor, flags);
     }
 }
 
@@ -223,7 +377,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.8.1";
+    public const string CurrentVersion = "1.8.2";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -316,7 +470,7 @@ public class MainForm : Form
     public static readonly Color BgInput = Color.FromArgb(20, 21, 25);
     public static readonly Color BorderSubtle = Color.FromArgb(48, 50, 58);
     public static readonly Color TextPrimary = Color.FromArgb(236, 237, 240);
-    public static readonly Color TextMuted = Color.FromArgb(150, 154, 165);
+    public static readonly Color TextMuted = Color.FromArgb(158, 162, 174);
     public static readonly Color AccentColor = Color.FromArgb(99, 112, 245);
 
     private static string ResolveDataDirectory()
@@ -385,9 +539,9 @@ public class MainForm : Form
             Padding = new Padding(0, 4, 6, 4)
         };
 
-        var minBtn = CreateWindowControlButton("—", false, () => WindowState = FormWindowState.Minimized);
-        _maxBtn = CreateWindowControlButton("□", false, ToggleMaximize);
-        var closeBtn = CreateWindowControlButton("✕", true, Close);
+        var minBtn = CreateWindowControlButton("min", false, () => WindowState = FormWindowState.Minimized);
+        _maxBtn = CreateWindowControlButton("max", false, ToggleMaximize);
+        var closeBtn = CreateWindowControlButton("close", true, Close);
 
         closeBtn.Location = new Point(88, 5);
         _maxBtn.Location = new Point(45, 5);
@@ -400,7 +554,7 @@ public class MainForm : Form
 
         _addTabBtn = new RoundedButton
         {
-            Text = "+",
+            IconName = "plus",
             Width = 28,
             Height = 28,
             CornerRadius = 9,
@@ -408,8 +562,7 @@ public class MainForm : Form
             NormalBackColor = BgWindow,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 12f, FontStyle.Regular)
+            ForeColor = TextMuted
         };
         _addTabBtn.Click += async (_, _) => await AddTabAsync("about:newtab");
         _tabStrip.Controls.Add(_addTabBtn);
@@ -422,17 +575,17 @@ public class MainForm : Form
             Padding = new Padding(8, 6, 10, 6)
         };
 
-        var backBtn = CreateNavButton("←", () =>
+        var backBtn = CreateNavButton("back", () =>
         {
             if (_activeTab?.WebView.CoreWebView2 != null && _activeTab.WebView.CoreWebView2.CanGoBack)
                 _activeTab.WebView.CoreWebView2.GoBack();
         });
-        var fwdBtn = CreateNavButton("→", () =>
+        var fwdBtn = CreateNavButton("forward", () =>
         {
             if (_activeTab?.WebView.CoreWebView2 != null && _activeTab.WebView.CoreWebView2.CanGoForward)
                 _activeTab.WebView.CoreWebView2.GoForward();
         });
-        var reloadBtn = CreateNavButton("↻", () =>
+        var reloadBtn = CreateNavButton("reload", () =>
         {
             if (_activeTab == null) return;
             if (_activeTab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
@@ -440,14 +593,15 @@ public class MainForm : Form
             else
                 _activeTab.WebView.Reload();
         });
-        var homeBtn = CreateNavButton("⌂", () =>
+        var homeBtn = CreateNavButton("home", () =>
         {
             if (_activeTab != null) NavigateTo(_activeTab, "about:newtab");
         });
 
         _updateBtn = new RoundedButton
         {
-            Text = "⬆ Обновить Lite",
+            IconName = "downloads",
+            Text = "Обновить Lite",
             Dock = DockStyle.Right,
             Width = 136,
             Visible = false,
@@ -458,14 +612,13 @@ public class MainForm : Form
             PressedBackColor = Color.FromArgb(35, 108, 69),
             BorderColor = Color.FromArgb(72, 175, 118),
             ForeColor = Color.White,
-            Font = new Font("Segoe UI Semibold", 8.5f),
-            TextPadding = new Padding(10, 0, 10, 0)
+            Font = new Font("Segoe UI Semibold", 8.5f)
         };
         _updateBtn.Click += async (_, _) => await PromptAndInstallUpdateAsync();
 
         _settingsBtn = new RoundedButton
         {
-            Text = "⚙",
+            IconName = "settings",
             Dock = DockStyle.Right,
             Width = 32,
             CornerRadius = 9,
@@ -473,14 +626,15 @@ public class MainForm : Form
             NormalBackColor = BgToolbar,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f)
+            ForeColor = TextMuted
         };
+        _settingsBtn.MouseEnter += (_, _) => _settingsBtn.ForeColor = TextPrimary;
+        _settingsBtn.MouseLeave += (_, _) => _settingsBtn.ForeColor = TextMuted;
         _settingsBtn.Click += async (_, _) => await OpenInternalPageAsync("about:settings");
 
         _historyBtn = new RoundedButton
         {
-            Text = "🕒",
+            IconName = "history",
             Dock = DockStyle.Right,
             Width = 32,
             CornerRadius = 9,
@@ -488,14 +642,15 @@ public class MainForm : Form
             NormalBackColor = BgToolbar,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 9.5f)
+            ForeColor = TextMuted
         };
+        _historyBtn.MouseEnter += (_, _) => _historyBtn.ForeColor = TextPrimary;
+        _historyBtn.MouseLeave += (_, _) => _historyBtn.ForeColor = TextMuted;
         _historyBtn.Click += async (_, _) => await OpenInternalPageAsync("about:history");
 
         _downloadsBtn = new RoundedButton
         {
-            Text = "↓",
+            IconName = "downloads",
             Dock = DockStyle.Right,
             Width = 32,
             CornerRadius = 9,
@@ -503,9 +658,10 @@ public class MainForm : Form
             NormalBackColor = BgToolbar,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold)
+            ForeColor = TextMuted
         };
+        _downloadsBtn.MouseEnter += (_, _) => _downloadsBtn.ForeColor = TextPrimary;
+        _downloadsBtn.MouseLeave += (_, _) => UpdateDownloadsButtonIndicator();
         _downloadsBtn.Click += (_, _) => ToggleDownloadsFlyout();
 
         _ramLabel = new Label
@@ -637,7 +793,7 @@ public class MainForm : Form
         };
         var dlCloseBtn = new RoundedButton
         {
-            Text = "✕",
+            IconName = "close",
             Dock = DockStyle.Right,
             Width = 28,
             CornerRadius = 8,
@@ -831,8 +987,8 @@ public class MainForm : Form
                     }
                 }
 
-                _updateBtn.Text = $"⬆ Обновить Lite ({tag})";
-                _updateBtn.Width = 166;
+                _updateBtn.Text = $"Обновить Lite ({tag})";
+                _updateBtn.Width = 172;
                 _updateBtn.Visible = true;
 
                 if (manual)
@@ -921,7 +1077,7 @@ public class MainForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, $"Не удалось скачать обновление:\n{ex.Message}", "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            _updateBtn.Text = $"⬆ Обновить Lite ({_latestVersionTag})";
+            _updateBtn.Text = $"Обновить Lite ({_latestVersionTag})";
             _updateBtn.Enabled = true;
             _isUpdating = false;
         }
@@ -953,14 +1109,18 @@ public class MainForm : Form
         int activeCount = _downloads.Count(d => d.State == CoreWebView2DownloadState.InProgress);
         if (activeCount > 0)
         {
-            _downloadsBtn.Text = $"↓{activeCount}";
+            _downloadsBtn.IconName = "";
+            _downloadsBtn.Text = $"{activeCount}";
+            _downloadsBtn.Font = new Font("Segoe UI Semibold", 9f);
             _downloadsBtn.ForeColor = AccentColor;
         }
         else
         {
-            _downloadsBtn.Text = "↓";
-            _downloadsBtn.ForeColor = TextPrimary;
+            _downloadsBtn.Text = "";
+            _downloadsBtn.IconName = "downloads";
+            _downloadsBtn.ForeColor = TextMuted;
         }
+        _downloadsBtn.Invalidate();
     }
 
     private void RebuildDownloadsList()
@@ -1261,14 +1421,16 @@ public class MainForm : Form
         if (WindowState == FormWindowState.Maximized)
         {
             WindowState = FormWindowState.Normal;
-            _maxBtn.Text = "□";
+            _maxBtn.IconName = "max";
+            _maxBtn.Invalidate();
             Padding = new Padding(1);
         }
         else
         {
             MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
             WindowState = FormWindowState.Maximized;
-            _maxBtn.Text = "❐";
+            _maxBtn.IconName = "restore";
+            _maxBtn.Invalidate();
             Padding = new Padding(0);
         }
     }
@@ -2040,7 +2202,7 @@ public class MainForm : Form
 
         var addBmBtn = new RoundedButton
         {
-            Text = "+",
+            IconName = "plus",
             Width = 24,
             Height = 23,
             Location = new Point(x + 2, 3),
@@ -2049,8 +2211,7 @@ public class MainForm : Form
             NormalBackColor = BgToolbar,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            ForeColor = TextMuted
         };
         addBmBtn.Click += (_, _) =>
         {
@@ -2698,11 +2859,11 @@ public class MainForm : Form
         """;
     }
 
-    private RoundedButton CreateWindowControlButton(string symbol, bool isClose, Action onClick)
+    private RoundedButton CreateWindowControlButton(string iconName, bool isClose, Action onClick)
     {
         var btn = new RoundedButton
         {
-            Text = symbol,
+            IconName = iconName,
             Width = 40,
             Height = 28,
             CornerRadius = 9,
@@ -2711,7 +2872,6 @@ public class MainForm : Form
             HoverBackColor = isClose ? Color.FromArgb(225, 32, 48) : BgTabHover,
             PressedBackColor = isClose ? Color.FromArgb(190, 24, 38) : BgTabActive,
             ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.5f),
             TabStop = false
         };
         btn.MouseEnter += (_, _) => btn.ForeColor = Color.White;
@@ -2720,11 +2880,11 @@ public class MainForm : Form
         return btn;
     }
 
-    private RoundedButton CreateNavButton(string text, Action onClick)
+    private RoundedButton CreateNavButton(string iconName, Action onClick)
     {
         var btn = new RoundedButton
         {
-            Text = text,
+            IconName = iconName,
             Dock = DockStyle.Left,
             Width = 30,
             CornerRadius = 9,
@@ -2732,9 +2892,10 @@ public class MainForm : Form
             NormalBackColor = BgToolbar,
             HoverBackColor = BgTabHover,
             PressedBackColor = BgTabActive,
-            ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f)
+            ForeColor = TextMuted
         };
+        btn.MouseEnter += (_, _) => btn.ForeColor = TextPrimary;
+        btn.MouseLeave += (_, _) => btn.ForeColor = TextMuted;
         btn.Click += (_, _) => onClick();
         return btn;
     }

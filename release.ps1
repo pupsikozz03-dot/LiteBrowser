@@ -1,5 +1,6 @@
 ﻿param(
     [string]$Version = "",
+    [switch]$Fix,
     [Parameter(Mandatory=$true)][string]$Title,
     [Parameter(Mandatory=$true)][string[]]$Changes,
     [string]$Summary = ""
@@ -17,20 +18,34 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 
     $maxMajor = 1
     $maxMinor = 0
+    $maxPatch = 0
     foreach ($t in ($allTags | Select-Object -Unique)) {
-        if ($t -match '^v?(\d+)\.(\d+)$') {
+        if ($t -match '^v?(\d+)\.(\d+)(?:\.(\d+))?$') {
             $maj = [int]$Matches[1]
             $min = [int]$Matches[2]
-            if ($maj -gt $maxMajor -or ($maj -eq $maxMajor -and $min -gt $maxMinor)) {
+            $pat = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+
+            if ($maj -gt $maxMajor -or
+               ($maj -eq $maxMajor -and $min -gt $maxMinor) -or
+               ($maj -eq $maxMajor -and $min -eq $maxMinor -and $pat -gt $maxPatch)) {
                 $maxMajor = $maj
                 $maxMinor = $min
+                $maxPatch = $pat
             }
         }
     }
 
-    $nextMinor = $maxMinor + 1
-    $Version = "v$maxMajor.$nextMinor"
-    Write-Host "Последняя версия: v$maxMajor.$maxMinor -> следующая: $Version" -ForegroundColor Cyan
+    $currentVerStr = if ($maxPatch -gt 0) { "v$maxMajor.$maxMinor.$maxPatch" } else { "v$maxMajor.$maxMinor" }
+
+    if ($Fix) {
+        $nextPatch = $maxPatch + 1
+        $Version = "v$maxMajor.$maxMinor.$nextPatch"
+    } else {
+        $nextMinor = $maxMinor + 1
+        $Version = "v$maxMajor.$nextMinor"
+    }
+
+    Write-Host "Последняя версия: $currentVerStr -> следующая: $Version" -ForegroundColor Cyan
 }
 
 $verNum = $Version.TrimStart('v', 'V')
@@ -56,9 +71,11 @@ $iscc = @(
 
 $bullets = ($Changes | ForEach-Object { "- $_" }) -join "`n"
 $bt = [char]96
+$headingIcon = if ($Fix) { "🛠️" } else { "⚡" }
+$sectionTitle = if ($Fix) { "### 🔧 Что исправлено" } else { "### ✨ Что нового" }
 
 $noteLines = @(
-    "## ⚡ LiteBrowser $Version — $Title",
+    "## $headingIcon LiteBrowser $Version — $Title",
     ""
 )
 if (-not [string]::IsNullOrWhiteSpace($Summary)) {
@@ -66,7 +83,7 @@ if (-not [string]::IsNullOrWhiteSpace($Summary)) {
     $noteLines += ""
 }
 $noteLines += @(
-    "### ✨ Что нового",
+    $sectionTitle,
     $bullets,
     "",
     "---",

@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$Version,
     [Parameter(Mandatory=$true)][string]$Title,
-    [Parameter(Mandatory=$true)][string[]]$Changes
+    [Parameter(Mandatory=$true)][string[]]$Changes,
+    [string]$Summary = ""
 )
 
 Stop-Process -Name LiteBrowser -Force -ErrorAction SilentlyContinue
@@ -27,16 +28,28 @@ $iscc = @(
 
 & $iscc .\installer.iss
 
-$bullets = ($Changes | ForEach-Object { "* $_" }) -join "`n"
-$formattedNotes = @"
-### $Title
+$bullets = ($Changes | ForEach-Object { "- $_" }) -join "`n"
+$bt = [char]96
 
-**Что нового:**
-$bullets
-
----
-*Скачайте `LiteBrowser-Setup-$Version.exe` ниже для чистой установки или обновитесь прямо из браузера по кнопке **«⬆ Обновить Lite»**.*
-"@
+$noteLines = @(
+    "## ⚡ LiteBrowser $Version — $Title",
+    ""
+)
+if (-not [string]::IsNullOrWhiteSpace($Summary)) {
+    $noteLines += $Summary
+    $noteLines += ""
+}
+$noteLines += @(
+    "### ✨ Что нового",
+    $bullets,
+    "",
+    "---",
+    "",
+    "### 📦 Как установить или обновиться",
+    "- **Если браузер уже установлен:** нажмите кнопку **«⬆ Обновить Lite»** в верхней панели — обновление скачается и установится автоматически.",
+    "- **Новая установка:** скачайте файл ${bt}LiteBrowser-Setup-$Version.exe${bt} из раздела **Assets** ниже и запустите его (права администратора не требуются)."
+)
+$formattedNotes = $noteLines -join "`n"
 
 git add .
 git commit -m "${Version}: $Title"

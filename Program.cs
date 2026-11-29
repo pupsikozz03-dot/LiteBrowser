@@ -27,6 +27,127 @@ internal static class Program
     }
 }
 
+public static class UiShape
+{
+    public static GraphicsPath CreateRoundedRect(RectangleF bounds, float radius)
+    {
+        var path = new GraphicsPath();
+        if (radius <= 0.5f)
+        {
+            path.AddRectangle(bounds);
+            return path;
+        }
+
+        float d = Math.Min(radius * 2f, Math.Min(bounds.Width, bounds.Height));
+        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    public static void FillRounded(Graphics g, Color color, RectangleF bounds, float radius)
+    {
+        using var path = CreateRoundedRect(bounds, radius);
+        using var brush = new SolidBrush(color);
+        g.FillPath(brush, path);
+    }
+
+    public static void DrawRounded(Graphics g, Color color, float width, RectangleF bounds, float radius)
+    {
+        using var path = CreateRoundedRect(bounds, radius);
+        using var pen = new Pen(color, width);
+        g.DrawPath(pen, path);
+    }
+}
+
+public sealed class RoundedButton : Control
+{
+    private bool _hovered;
+    private bool _pressed;
+
+    public int CornerRadius { get; set; } = 9;
+    public Color NormalBackColor { get; set; } = Color.FromArgb(27, 28, 32);
+    public Color HoverBackColor { get; set; } = Color.FromArgb(38, 40, 46);
+    public Color PressedBackColor { get; set; } = Color.FromArgb(48, 50, 58);
+    public Color BorderColor { get; set; } = Color.Transparent;
+    public Color ParentBgColor { get; set; } = Color.FromArgb(27, 28, 32);
+    public Padding TextPadding { get; set; } = new(6, 0, 6, 0);
+
+    public RoundedButton()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Cursor = Cursors.Hand;
+        ForeColor = Color.FromArgb(236, 237, 240);
+        Font = new Font("Segoe UI", 9.5f);
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var sz = TextRenderer.MeasureText(Text, Font);
+        return new Size(sz.Width + TextPadding.Horizontal + 6, Math.Max(Height, sz.Height + TextPadding.Vertical));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hovered = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _pressed = true; Invalidate(); } base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { _pressed = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(ParentBgColor);
+
+        Color fill = !Enabled
+            ? Color.FromArgb(35, 37, 43)
+            : (_pressed ? PressedBackColor : (_hovered ? HoverBackColor : NormalBackColor));
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        UiShape.FillRounded(g, fill, rect, CornerRadius);
+
+        if (BorderColor.A > 0)
+            UiShape.DrawRounded(g, BorderColor, 1f, rect, CornerRadius);
+
+        var textRect = new Rectangle(TextPadding.Left, TextPadding.Top, Width - TextPadding.Horizontal, Height - TextPadding.Vertical);
+        TextRenderer.DrawText(
+            g,
+            Text,
+            Font,
+            textRect,
+            Enabled ? ForeColor : Color.FromArgb(130, 134, 145),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
+        );
+    }
+}
+
+public sealed class RoundedPanel : Panel
+{
+    public int CornerRadius { get; set; } = 12;
+    public Color FillColor { get; set; } = Color.FromArgb(27, 28, 32);
+    public Color BorderColor { get; set; } = Color.FromArgb(48, 50, 58);
+    public Color OuterBgColor { get; set; } = Color.FromArgb(18, 19, 22);
+
+    public RoundedPanel()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(OuterBgColor);
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        UiShape.FillRounded(g, FillColor, rect, CornerRadius);
+        if (BorderColor.A > 0)
+            UiShape.DrawRounded(g, BorderColor, 1f, rect, CornerRadius);
+    }
+}
+
 public class LinkEntry
 {
     public string Title { get; set; } = "";
@@ -44,7 +165,30 @@ public class BrowserSettings
     public string SearchEngine { get; set; } = "duckduckgo";
     public int SuspendTimeoutSeconds { get; set; } = 20;
     public int RendererProcessLimit { get; set; } = 2;
+    public int RamThresholdMb { get; set; } = 650;
     public bool ShowBookmarksBar { get; set; } = true;
+    public bool AdBlockEnabled { get; set; } = true;
+    public bool RestoreSession { get; set; } = true;
+}
+
+public class HistoryEntry
+{
+    public string Title { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string Time { get; set; } = "";
+}
+
+public class SessionTabState
+{
+    public string Title { get; set; } = "";
+    public string Url { get; set; } = "";
+    public bool KeepAlive { get; set; }
+}
+
+public class SessionState
+{
+    public int ActiveIndex { get; set; }
+    public List<SessionTabState> Tabs { get; set; } = new();
 }
 
 public class DownloadEntry
@@ -66,13 +210,14 @@ public class TabItem
     public TabHeaderControl Header { get; set; } = null!;
     public DateTime LastActive { get; set; } = DateTime.Now;
     public bool IsSuspended { get; set; }
+    public bool IsLazyPending { get; set; }
     public bool KeepAlive { get; set; }
     public bool IsMuted { get; set; }
 }
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.6";
+    public const string CurrentVersion = "1.8";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -112,27 +257,39 @@ public class MainForm : Form
 
     private readonly Panel _tabStrip;
     private readonly Panel _winControlsPanel;
-    private readonly Button _maxBtn;
-    private readonly Button _addTabBtn;
+    private readonly RoundedButton _maxBtn;
+    private readonly RoundedButton _addTabBtn;
     private readonly Panel _bookmarkBar;
+    private readonly RoundedPanel _urlBorder;
     private readonly TextBox _urlBox;
-    private readonly Button _updateBtn;
-    private readonly Button _settingsBtn;
-    private readonly Button _downloadsBtn;
+    private readonly RoundedButton _updateBtn;
+    private readonly RoundedButton _historyBtn;
+    private readonly RoundedButton _settingsBtn;
+    private readonly RoundedButton _downloadsBtn;
     private readonly Label _ramLabel;
     private readonly Panel _contentPanel;
     private readonly Panel _splitDivider;
 
-    private readonly Panel _downloadsFlyout;
+    private readonly RoundedPanel _downloadsFlyout;
     private readonly FlowLayoutPanel _downloadsListPanel;
     private readonly List<DownloadEntry> _downloads = new();
 
     private readonly List<TabItem> _tabs = new();
+    private readonly Stack<string> _closedTabs = new();
+    private readonly HashSet<string> _blockedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private int _blockedRequestsCount;
+
     private BrowserLinksConfig _config = new();
     private BrowserSettings _settings = new();
     private readonly string _dataDir;
     private readonly string _configPath;
     private readonly string _settingsPath;
+    private readonly string _historyPath;
+    private readonly string _sessionPath;
+    private readonly string _blocklistPath;
+
+    private string _lastHistoryUrl = "";
+    private DateTime _lastHistoryTime = DateTime.MinValue;
 
     private TabItem? _activeTab;
     private TabItem? _splitTab;
@@ -186,6 +343,11 @@ public class MainForm : Form
         _dataDir = ResolveDataDirectory();
         _configPath = Path.Combine(_dataDir, "links.json");
         _settingsPath = Path.Combine(_dataDir, "settings.json");
+        _historyPath = Path.Combine(_dataDir, "history.jsonl");
+        _sessionPath = Path.Combine(_dataDir, "session.json");
+        _blocklistPath = Path.Combine(_dataDir, "blocklist.txt");
+
+        InitBlocklist();
         LoadSettings();
         LoadLinksConfig();
 
@@ -212,46 +374,46 @@ public class MainForm : Form
         _winControlsPanel = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 138,
-            BackColor = BgWindow
+            Width = 136,
+            BackColor = BgWindow,
+            Padding = new Padding(0, 4, 6, 4)
         };
 
         var minBtn = CreateWindowControlButton("—", false, () => WindowState = FormWindowState.Minimized);
         _maxBtn = CreateWindowControlButton("□", false, ToggleMaximize);
         var closeBtn = CreateWindowControlButton("✕", true, Close);
 
-        closeBtn.Location = new Point(92, 0);
-        _maxBtn.Location = new Point(46, 0);
-        minBtn.Location = new Point(0, 0);
+        closeBtn.Location = new Point(88, 5);
+        _maxBtn.Location = new Point(45, 5);
+        minBtn.Location = new Point(2, 5);
 
         _winControlsPanel.Controls.Add(minBtn);
         _winControlsPanel.Controls.Add(_maxBtn);
         _winControlsPanel.Controls.Add(closeBtn);
         _tabStrip.Controls.Add(_winControlsPanel);
 
-        _addTabBtn = new Button
+        _addTabBtn = new RoundedButton
         {
             Text = "+",
             Width = 28,
             Height = 28,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgWindow,
+            CornerRadius = 9,
+            ParentBgColor = BgWindow,
+            NormalBackColor = BgWindow,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
             ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 12f, FontStyle.Regular),
-            Cursor = Cursors.Hand,
-            TextAlign = ContentAlignment.MiddleCenter
+            Font = new Font("Segoe UI", 12f, FontStyle.Regular)
         };
-        _addTabBtn.FlatAppearance.BorderSize = 0;
-        _addTabBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
         _addTabBtn.Click += async (_, _) => await AddTabAsync("about:newtab");
         _tabStrip.Controls.Add(_addTabBtn);
 
         var navBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 40,
+            Height = 42,
             BackColor = BgToolbar,
-            Padding = new Padding(8, 5, 10, 5)
+            Padding = new Padding(8, 6, 10, 6)
         };
 
         var backBtn = CreateNavButton("←", () =>
@@ -267,7 +429,7 @@ public class MainForm : Form
         var reloadBtn = CreateNavButton("↻", () =>
         {
             if (_activeTab == null) return;
-            if (_activeTab.Url == "about:newtab" || _activeTab.Url == "about:settings")
+            if (_activeTab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
                 NavigateTo(_activeTab, _activeTab.Url);
             else
                 _activeTab.WebView.Reload();
@@ -277,72 +439,87 @@ public class MainForm : Form
             if (_activeTab != null) NavigateTo(_activeTab, "about:newtab");
         });
 
-        _updateBtn = new Button
+        _updateBtn = new RoundedButton
         {
             Text = "⬆ Обновить Lite",
             Dock = DockStyle.Right,
-            Width = 128,
+            Width = 136,
             Visible = false,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(46, 125, 82),
+            CornerRadius = 14,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = Color.FromArgb(42, 128, 82),
+            HoverBackColor = Color.FromArgb(52, 152, 98),
+            PressedBackColor = Color.FromArgb(35, 108, 69),
+            BorderColor = Color.FromArgb(72, 175, 118),
             ForeColor = Color.White,
             Font = new Font("Segoe UI Semibold", 8.5f),
-            Cursor = Cursors.Hand
+            TextPadding = new Padding(10, 0, 10, 0)
         };
-        _updateBtn.FlatAppearance.BorderSize = 0;
-        _updateBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(56, 148, 98);
         _updateBtn.Click += async (_, _) => await PromptAndInstallUpdateAsync();
 
-        _settingsBtn = new Button
+        _settingsBtn = new RoundedButton
         {
             Text = "⚙",
             Dock = DockStyle.Right,
-            Width = 34,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgToolbar,
+            Width = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
             ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 10.5f)
         };
-        _settingsBtn.FlatAppearance.BorderSize = 0;
-        _settingsBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
-        _settingsBtn.Click += async (_, _) => await OpenSettingsTabAsync();
+        _settingsBtn.Click += async (_, _) => await OpenInternalPageAsync("about:settings");
 
-        _downloadsBtn = new Button
+        _historyBtn = new RoundedButton
+        {
+            Text = "🕒",
+            Dock = DockStyle.Right,
+            Width = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI", 9.5f)
+        };
+        _historyBtn.Click += async (_, _) => await OpenInternalPageAsync("about:history");
+
+        _downloadsBtn = new RoundedButton
         {
             Text = "↓",
             Dock = DockStyle.Right,
-            Width = 34,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgToolbar,
+            Width = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
             ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold)
         };
-        _downloadsBtn.FlatAppearance.BorderSize = 0;
-        _downloadsBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
         _downloadsBtn.Click += (_, _) => ToggleDownloadsFlyout();
 
         _ramLabel = new Label
         {
             Dock = DockStyle.Right,
-            Width = 96,
+            Width = 94,
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(110, 215, 145),
             Font = new Font("Segoe UI Semibold", 8.5f),
             Text = "RAM: ..."
         };
 
-        var urlBorder = new Panel
+        _urlBorder = new RoundedPanel
         {
             Dock = DockStyle.Fill,
-            BackColor = BgInput,
-            Padding = new Padding(10, 4, 10, 3)
-        };
-        urlBorder.Paint += (_, e) =>
-        {
-            using var pen = new Pen(BorderSubtle, 1);
-            e.Graphics.DrawRectangle(pen, 0, 0, urlBorder.Width - 1, urlBorder.Height - 1);
+            CornerRadius = 14,
+            FillColor = BgInput,
+            BorderColor = BorderSubtle,
+            OuterBgColor = BgToolbar,
+            Padding = new Padding(13, 5, 13, 4)
         };
 
         _urlBox = new TextBox
@@ -361,28 +538,44 @@ public class MainForm : Form
                 NavigateTo(_activeTab, _urlBox.Text);
             }
         };
-        _urlBox.GotFocus += (_, _) => _urlBox.SelectAll();
-        urlBorder.Controls.Add(_urlBox);
+        _urlBox.GotFocus += (_, _) =>
+        {
+            _urlBox.SelectAll();
+            _urlBorder.BorderColor = AccentColor;
+            _urlBorder.Invalidate();
+        };
+        _urlBox.LostFocus += (_, _) =>
+        {
+            _urlBorder.BorderColor = BorderSubtle;
+            _urlBorder.Invalidate();
+        };
+        _urlBorder.Controls.Add(_urlBox);
 
-        navBar.Controls.Add(urlBorder);
-        navBar.Controls.Add(CreateSpacer(6));
+        navBar.Controls.Add(_urlBorder);
+        navBar.Controls.Add(CreateSpacer(8));
         navBar.Controls.Add(homeBtn);
+        navBar.Controls.Add(CreateSpacer(2));
         navBar.Controls.Add(reloadBtn);
+        navBar.Controls.Add(CreateSpacer(2));
         navBar.Controls.Add(fwdBtn);
+        navBar.Controls.Add(CreateSpacer(2));
         navBar.Controls.Add(backBtn);
-        navBar.Controls.Add(CreateSpacerRight(6));
+        navBar.Controls.Add(CreateSpacerRight(8));
         navBar.Controls.Add(_updateBtn);
-        navBar.Controls.Add(CreateSpacerRight(4));
+        navBar.Controls.Add(CreateSpacerRight(6));
         navBar.Controls.Add(_settingsBtn);
+        navBar.Controls.Add(CreateSpacerRight(2));
+        navBar.Controls.Add(_historyBtn);
+        navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(_downloadsBtn);
         navBar.Controls.Add(_ramLabel);
 
         _bookmarkBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 30,
+            Height = 32,
             BackColor = BgToolbar,
-            Padding = new Padding(8, 2, 8, 3),
+            Padding = new Padding(8, 3, 8, 4),
             Visible = _settings.ShowBookmarksBar
         };
         _bookmarkBar.Paint += (_, e) =>
@@ -407,26 +600,24 @@ public class MainForm : Form
         };
         _contentPanel.Controls.Add(_splitDivider);
 
-        _downloadsFlyout = new Panel
+        _downloadsFlyout = new RoundedPanel
         {
-            Width = 360,
-            Height = 340,
-            BackColor = Color.FromArgb(26, 27, 32),
+            Width = 368,
+            Height = 352,
+            CornerRadius = 14,
+            FillColor = Color.FromArgb(26, 27, 32),
+            BorderColor = Color.FromArgb(62, 65, 76),
+            OuterBgColor = BgWindow,
             Visible = false,
-            Padding = new Padding(1)
-        };
-        _downloadsFlyout.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Color.FromArgb(62, 65, 76), 1);
-            e.Graphics.DrawRectangle(pen, 0, 0, _downloadsFlyout.Width - 1, _downloadsFlyout.Height - 1);
+            Padding = new Padding(8)
         };
 
         var dlHeader = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 38,
-            BackColor = Color.FromArgb(32, 33, 39),
-            Padding = new Padding(12, 0, 8, 0)
+            Height = 36,
+            BackColor = Color.FromArgb(26, 27, 32),
+            Padding = new Padding(6, 2, 2, 4)
         };
         var dlTitle = new Label
         {
@@ -435,51 +626,52 @@ public class MainForm : Form
             Width = 110,
             TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font("Segoe UI Semibold", 9.5f),
-            ForeColor = TextPrimary
+            ForeColor = TextPrimary,
+            BackColor = Color.FromArgb(26, 27, 32)
         };
-        var dlCloseBtn = new Button
+        var dlCloseBtn = new RoundedButton
         {
             Text = "✕",
             Dock = DockStyle.Right,
             Width = 28,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(32, 33, 39),
-            ForeColor = TextMuted,
-            Cursor = Cursors.Hand
+            CornerRadius = 8,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = Color.FromArgb(26, 27, 32),
+            HoverBackColor = BgTabActive,
+            ForeColor = TextMuted
         };
-        dlCloseBtn.FlatAppearance.BorderSize = 0;
         dlCloseBtn.Click += (_, _) => _downloadsFlyout.Visible = false;
 
-        var dlClearBtn = new Button
+        var dlClearBtn = new RoundedButton
         {
             Text = "Очистить",
             Dock = DockStyle.Right,
-            Width = 72,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(32, 33, 39),
+            Width = 74,
+            CornerRadius = 8,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = Color.FromArgb(26, 27, 32),
+            HoverBackColor = BgTabActive,
             ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 8.5f),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 8.5f)
         };
-        dlClearBtn.FlatAppearance.BorderSize = 0;
         dlClearBtn.Click += (_, _) =>
         {
             _downloads.RemoveAll(d => d.State != CoreWebView2DownloadState.InProgress);
             RebuildDownloadsList();
         };
 
-        var dlFolderBtn = new Button
+        var dlFolderBtn = new RoundedButton
         {
             Text = "Папка",
             Dock = DockStyle.Right,
-            Width = 56,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(32, 33, 39),
+            Width = 58,
+            CornerRadius = 8,
+            ParentBgColor = Color.FromArgb(26, 27, 32),
+            NormalBackColor = Color.FromArgb(26, 27, 32),
+            HoverBackColor = BgTabActive,
             ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 8.5f),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 8.5f)
         };
-        dlFolderBtn.FlatAppearance.BorderSize = 0;
         dlFolderBtn.Click += (_, _) =>
         {
             string dlDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
@@ -488,7 +680,9 @@ public class MainForm : Form
 
         dlHeader.Controls.Add(dlTitle);
         dlHeader.Controls.Add(dlFolderBtn);
+        dlHeader.Controls.Add(CreateSpacerRight(2));
         dlHeader.Controls.Add(dlClearBtn);
+        dlHeader.Controls.Add(CreateSpacerRight(2));
         dlHeader.Controls.Add(dlCloseBtn);
 
         _downloadsListPanel = new FlowLayoutPanel
@@ -498,7 +692,7 @@ public class MainForm : Form
             WrapContents = false,
             AutoScroll = true,
             BackColor = Color.FromArgb(26, 27, 32),
-            Padding = new Padding(8)
+            Padding = new Padding(4, 4, 4, 4)
         };
 
         _downloadsFlyout.Controls.Add(_downloadsListPanel);
@@ -516,18 +710,81 @@ public class MainForm : Form
         _gcTimer.Start();
 
         Load += async (_, _) => await InitEngineAsync();
+        FormClosing += (_, _) => SaveSession();
     }
 
-    private async Task OpenSettingsTabAsync()
+    private void InitBlocklist()
     {
-        var existing = _tabs.FirstOrDefault(t => t.Url == "about:settings");
+        string[] defaultAds =
+        {
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
+            "googletagmanager.com", "adservice.google.com", "pagead2.googlesyndication.com",
+            "mc.yandex.ru", "an.yandex.ru", "ads.adfox.ru", "adfox.ru", "yandexadexchange.net",
+            "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "hotjar.com", "mixpanel.com",
+            "scorecardresearch.com", "pubmatic.com", "rubiconproject.com", "openx.net", "adnxs.com",
+            "amazon-adsystem.com", "zedo.com", "serving-sys.com", "adsafeprotected.com", "moatads.com",
+            "adroll.com", "quantserve.com", "mgid.com", "marketgid.com", "lentainform.com", "smi2.ru"
+        };
+
+        foreach (var d in defaultAds)
+            _blockedHosts.Add(d);
+
+        try
+        {
+            if (File.Exists(_blocklistPath))
+            {
+                foreach (var raw in File.ReadAllLines(_blocklistPath))
+                {
+                    var line = raw.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith('#')) continue;
+                    if (line.StartsWith("||")) line = line[2..].TrimEnd('^');
+                    _blockedHosts.Add(line);
+                }
+            }
+            else
+            {
+                File.WriteAllText(_blocklistPath, "# Добавьте сюда свои домены для блокировки (по одному на строку)\r\n");
+            }
+        }
+        catch { }
+    }
+
+    private bool IsHostBlocked(string host)
+    {
+        if (string.IsNullOrEmpty(host)) return false;
+        if (_blockedHosts.Contains(host)) return true;
+
+        int dot = host.IndexOf('.');
+        while (dot > 0)
+        {
+            string parent = host[(dot + 1)..];
+            if (_blockedHosts.Contains(parent)) return true;
+            dot = host.IndexOf('.', dot + 1);
+        }
+        return false;
+    }
+
+    private async Task OpenInternalPageAsync(string url)
+    {
+        var existing = _tabs.FirstOrDefault(t => t.Url.Equals(url, StringComparison.OrdinalIgnoreCase));
         if (existing != null)
         {
             SwitchTab(existing);
-            existing.WebView.NavigateToString(GetSettingsHtml());
+            await RenderInternalPageAsync(existing, url);
             return;
         }
-        await AddTabAsync("about:settings");
+        await AddTabAsync(url);
+    }
+
+    private async Task RenderInternalPageAsync(TabItem tab, string url)
+    {
+        if (tab.WebView.CoreWebView2 == null) return;
+        if (url.Equals("about:settings", StringComparison.OrdinalIgnoreCase))
+            tab.WebView.NavigateToString(await GetSettingsHtmlAsync(tab.WebView.CoreWebView2));
+        else if (url.Equals("about:history", StringComparison.OrdinalIgnoreCase))
+            tab.WebView.NavigateToString(GetHistoryHtml());
+        else
+            tab.WebView.NavigateToString(GetNewTabHtml());
     }
 
     private async Task CheckForUpdatesAsync(bool manual = false)
@@ -569,7 +826,7 @@ public class MainForm : Form
                 }
 
                 _updateBtn.Text = $"⬆ Обновить Lite ({tag})";
-                _updateBtn.Width = 158;
+                _updateBtn.Width = 166;
                 _updateBtn.Visible = true;
 
                 if (manual)
@@ -714,7 +971,8 @@ public class MainForm : Form
                 Height = 250,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = TextMuted,
-                Font = new Font("Segoe UI", 9.5f)
+                Font = new Font("Segoe UI", 9.5f),
+                BackColor = Color.FromArgb(26, 27, 32)
             };
             _downloadsListPanel.Controls.Add(emptyLbl);
             _downloadsListPanel.ResumeLayout();
@@ -723,11 +981,14 @@ public class MainForm : Form
 
         foreach (var item in _downloads.AsEnumerable().Reverse())
         {
-            var card = new Panel
+            var card = new RoundedPanel
             {
-                Width = 326,
-                Height = 64,
-                BackColor = BgToolbar,
+                Width = 328,
+                Height = 66,
+                CornerRadius = 11,
+                FillColor = BgToolbar,
+                BorderColor = Color.FromArgb(46, 48, 56),
+                OuterBgColor = Color.FromArgb(26, 27, 32),
                 Margin = new Padding(0, 0, 0, 6),
                 Padding = new Padding(10, 6, 10, 6)
             };
@@ -735,10 +996,11 @@ public class MainForm : Form
             var nameLbl = new Label
             {
                 Text = item.FileName,
-                Location = new Point(10, 6),
+                Location = new Point(11, 7),
                 Width = 306,
                 Height = 19,
                 ForeColor = TextPrimary,
+                BackColor = BgToolbar,
                 Font = new Font("Segoe UI Semibold", 9f),
                 AutoEllipsis = true
             };
@@ -755,9 +1017,10 @@ public class MainForm : Form
             var statusLbl = new Label
             {
                 Text = statusText,
-                Location = new Point(10, 26),
-                Width = 175,
+                Location = new Point(11, 28),
+                Width = 172,
                 Height = 16,
+                BackColor = BgToolbar,
                 ForeColor = item.State == CoreWebView2DownloadState.Completed
                     ? Color.FromArgb(110, 215, 145)
                     : (item.State == CoreWebView2DownloadState.InProgress ? AccentColor : Color.FromArgb(240, 110, 110)),
@@ -769,26 +1032,26 @@ public class MainForm : Form
 
             if (item.State == CoreWebView2DownloadState.InProgress)
             {
-                var cancelBtn = CreateMiniActionButton("Отмена", 252, 23, 64, () =>
+                var cancelBtn = CreateMiniActionButton("Отмена", 252, 24, 65, () =>
                 {
                     try { item.Operation?.Cancel(); } catch { }
                 });
                 card.Controls.Add(cancelBtn);
 
                 int pct = item.TotalBytes > 0 ? (int)Math.Clamp(item.BytesReceived * 100 / item.TotalBytes, 2, 100) : 30;
-                var barBg = new Panel { Location = new Point(10, 50), Width = 306, Height = 3, BackColor = BgInput };
-                var barFill = new Panel { Location = new Point(0, 0), Width = 306 * pct / 100, Height = 3, BackColor = AccentColor };
+                var barBg = new RoundedPanel { Location = new Point(11, 52), Width = 306, Height = 4, CornerRadius = 2, FillColor = BgInput, BorderColor = Color.Transparent, OuterBgColor = BgToolbar };
+                var barFill = new RoundedPanel { Location = new Point(0, 0), Width = 306 * pct / 100, Height = 4, CornerRadius = 2, FillColor = AccentColor, BorderColor = Color.Transparent, OuterBgColor = BgInput };
                 barBg.Controls.Add(barFill);
                 card.Controls.Add(barBg);
             }
             else if (item.State == CoreWebView2DownloadState.Completed)
             {
-                var openBtn = CreateMiniActionButton("Открыть", 186, 23, 62, () =>
+                var openBtn = CreateMiniActionButton("Открыть", 184, 24, 64, () =>
                 {
                     if (File.Exists(item.FilePath))
                         Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
                 });
-                var folderBtn = CreateMiniActionButton("В папке", 252, 23, 64, () =>
+                var folderBtn = CreateMiniActionButton("В папке", 252, 24, 65, () =>
                 {
                     if (File.Exists(item.FilePath))
                         Process.Start("explorer.exe", $"/select,\"{item.FilePath}\"");
@@ -803,22 +1066,22 @@ public class MainForm : Form
         _downloadsListPanel.ResumeLayout();
     }
 
-    private static Button CreateMiniActionButton(string text, int x, int y, int width, Action onClick)
+    private static RoundedButton CreateMiniActionButton(string text, int x, int y, int width, Action onClick)
     {
-        var btn = new Button
+        var btn = new RoundedButton
         {
             Text = text,
             Location = new Point(x, y),
             Width = width,
-            Height = 22,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgTabActive,
+            Height = 23,
+            CornerRadius = 7,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgTabActive,
+            HoverBackColor = AccentColor,
+            PressedBackColor = Color.FromArgb(80, 92, 225),
             ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 8f),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 8f)
         };
-        btn.FlatAppearance.BorderSize = 0;
-        btn.FlatAppearance.MouseOverBackColor = AccentColor;
         btn.Click += (_, _) => onClick();
         return btn;
     }
@@ -829,6 +1092,55 @@ public class MainForm : Form
         if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} КБ";
         if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):F1} МБ";
         return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} ГБ";
+    }
+
+    private void RecordHistory(string title, string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.StartsWith("about:", StringComparison.OrdinalIgnoreCase) || url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (url == _lastHistoryUrl && (DateTime.Now - _lastHistoryTime).TotalSeconds < 5)
+            return;
+
+        _lastHistoryUrl = url;
+        _lastHistoryTime = DateTime.Now;
+
+        try
+        {
+            var entry = new HistoryEntry
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? url : title,
+                Url = url,
+                Time = DateTime.Now.ToString("dd.MM.yyyy HH:mm")
+            };
+            File.AppendAllText(_historyPath, JsonSerializer.Serialize(entry) + "\n", Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    private void SaveSession()
+    {
+        try
+        {
+            if (!_settings.RestoreSession)
+            {
+                if (File.Exists(_sessionPath)) File.Delete(_sessionPath);
+                return;
+            }
+
+            var state = new SessionState
+            {
+                ActiveIndex = _activeTab != null ? Math.Max(0, _tabs.IndexOf(_activeTab)) : 0,
+                Tabs = _tabs.Select(t => new SessionTabState
+                {
+                    Title = t.Title,
+                    Url = t.Url,
+                    KeepAlive = t.KeepAlive
+                }).ToList()
+            };
+            File.WriteAllText(_sessionPath, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        }
+        catch { }
     }
 
     private void LoadSettings()
@@ -957,6 +1269,12 @@ public class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == (Keys.Control | Keys.Shift | Keys.T))
+        {
+            if (_closedTabs.Count > 0)
+                _ = AddTabAsync(_closedTabs.Pop());
+            return true;
+        }
         if (keyData == (Keys.Control | Keys.T))
         {
             _ = AddTabAsync("about:newtab");
@@ -972,9 +1290,14 @@ public class MainForm : Form
             ToggleDownloadsFlyout();
             return true;
         }
+        if (keyData == (Keys.Control | Keys.H))
+        {
+            _ = OpenInternalPageAsync("about:history");
+            return true;
+        }
         if (keyData == (Keys.Control | Keys.Oemcomma))
         {
-            _ = OpenSettingsTabAsync();
+            _ = OpenInternalPageAsync("about:settings");
             return true;
         }
         if (keyData == (Keys.Control | Keys.R) || keyData == Keys.F5)
@@ -1014,17 +1337,49 @@ public class MainForm : Form
 
         _sharedEnv = await CoreWebView2Environment.CreateAsync(null, userData, options);
 
-        await AddTabAsync("about:newtab");
+        bool restored = false;
+        if (_settings.RestoreSession && File.Exists(_sessionPath))
+        {
+            try
+            {
+                var session = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(_sessionPath));
+                if (session != null && session.Tabs.Count > 0)
+                {
+                    int activeIdx = Math.Clamp(session.ActiveIndex, 0, session.Tabs.Count - 1);
+                    for (int i = 0; i < session.Tabs.Count; i++)
+                    {
+                        var st = session.Tabs[i];
+                        bool isLazy = i != activeIdx;
+                        await AddTabAsync(st.Url, st.KeepAlive, lazyLoad: isLazy, initialTitle: st.Title);
+                    }
+                    SwitchTab(_tabs[activeIdx]);
+                    restored = true;
+                }
+            }
+            catch { }
+        }
+
+        if (!restored)
+            await AddTabAsync("about:newtab");
+
         UpdateRamCounter();
         _ = CheckForUpdatesAsync();
     }
 
-    private async Task AddTabAsync(string url, bool keepAlive = false)
+    private async Task AddTabAsync(string url, bool keepAlive = false, bool lazyLoad = false, string? initialTitle = null)
     {
         if (_sharedEnv == null) return;
 
         var wv = new WebView2 { DefaultBackgroundColor = BgWindow };
-        var tab = new TabItem { WebView = wv, KeepAlive = keepAlive, Url = url };
+        var tab = new TabItem
+        {
+            WebView = wv,
+            KeepAlive = keepAlive,
+            Url = url,
+            IsLazyPending = lazyLoad,
+            IsSuspended = lazyLoad,
+            Title = string.IsNullOrWhiteSpace(initialTitle) ? "Новая вкладка" : initialTitle
+        };
         var header = new TabHeaderControl(tab);
 
         header.TabSelected += (_, _) => SwitchTab(tab);
@@ -1037,13 +1392,43 @@ public class MainForm : Form
         _contentPanel.Controls.Add(wv);
 
         LayoutTabs();
+
+        if (lazyLoad)
+        {
+            wv.Visible = false;
+            return;
+        }
+
         SwitchTab(tab);
+        await InitializeWebViewForTabAsync(tab, url);
+    }
+
+    private async Task InitializeWebViewForTabAsync(TabItem tab, string url)
+    {
+        if (_sharedEnv == null) return;
+        var wv = tab.WebView;
+        var header = tab.Header;
 
         await wv.EnsureCoreWebView2Async(_sharedEnv);
 
         wv.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
         wv.CoreWebView2.Settings.IsStatusBarEnabled = false;
         wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+
+        wv.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        wv.CoreWebView2.WebResourceRequested += (_, e) =>
+        {
+            if (!_settings.AdBlockEnabled) return;
+            try
+            {
+                if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var reqUri) && IsHostBlocked(reqUri.Host))
+                {
+                    e.Response = _sharedEnv.CreateWebResourceResponse(Stream.Null, 403, "Blocked", "");
+                    _blockedRequestsCount++;
+                }
+            }
+            catch { }
+        };
 
         wv.CoreWebView2.DownloadStarting += (_, e) =>
         {
@@ -1141,9 +1526,24 @@ public class MainForm : Form
                     _settings.SuspendTimeoutSeconds = sec;
                     SaveSettings();
                 }
+                else if (msg.StartsWith("set_ramlimit:") && int.TryParse(msg["set_ramlimit:".Length..], out int ramMb))
+                {
+                    _settings.RamThresholdMb = ramMb;
+                    SaveSettings();
+                }
                 else if (msg.StartsWith("set_proclimit:") && int.TryParse(msg["set_proclimit:".Length..], out int lim))
                 {
                     _settings.RendererProcessLimit = Math.Clamp(lim, 1, 4);
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_adblock:"))
+                {
+                    _settings.AdBlockEnabled = msg["set_adblock:".Length..] == "1";
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_session:"))
+                {
+                    _settings.RestoreSession = msg["set_session:".Length..] == "1";
                     SaveSettings();
                 }
                 else if (msg.StartsWith("set_bookmarks:"))
@@ -1169,6 +1569,45 @@ public class MainForm : Form
                         MessageBox.Show(this, "Кэш браузера успешно очищен (авторизации сохранены).", "Очистка данных", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
+                else if (msg == "clear_history")
+                {
+                    if (File.Exists(_historyPath)) File.Delete(_historyPath);
+                    if (tab.Url == "about:history")
+                        wv.NavigateToString(GetHistoryHtml());
+                }
+                else if (msg == "install_ext")
+                {
+                    using var dlg = new FolderBrowserDialog { Description = "Выберите папку с распакованным расширением (где лежит manifest.json)" };
+                    if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+                    {
+                        if (!File.Exists(Path.Combine(dlg.SelectedPath, "manifest.json")))
+                        {
+                            MessageBox.Show(this, "В выбранной папке не найден файл manifest.json.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                        string dest = Path.Combine(_dataDir, "extensions", Path.GetFileName(dlg.SelectedPath));
+                        CopyDirectory(dlg.SelectedPath, dest);
+                        await wv.CoreWebView2.Profile.AddBrowserExtensionAsync(dest);
+                        if (tab.Url == "about:settings")
+                            await RenderInternalPageAsync(tab, "about:settings");
+                    }
+                }
+                else if (msg.StartsWith("remove_ext:"))
+                {
+                    string extId = msg["remove_ext:".Length..];
+                    var exts = await wv.CoreWebView2.Profile.GetBrowserExtensionsAsync();
+                    var targetExt = exts.FirstOrDefault(x => x.Id == extId);
+                    if (targetExt != null)
+                    {
+                        string extName = targetExt.Name;
+                        await targetExt.RemoveAsync();
+                        string localExtDir = Path.Combine(_dataDir, "extensions", extName);
+                        if (Directory.Exists(localExtDir))
+                            try { Directory.Delete(localExtDir, true); } catch { }
+                        if (tab.Url == "about:settings")
+                            await RenderInternalPageAsync(tab, "about:settings");
+                    }
+                }
                 else if (msg == "open_ext_folder")
                 {
                     string extDir = Path.Combine(_dataDir, "extensions");
@@ -1185,19 +1624,22 @@ public class MainForm : Form
 
         wv.CoreWebView2.DocumentTitleChanged += (_, _) =>
         {
-            if (tab.Url == "about:settings")
-                tab.Title = "Настройки";
-            else
-                tab.Title = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
+            if (tab.Url == "about:settings") tab.Title = "Настройки";
+            else if (tab.Url == "about:history") tab.Title = "История";
+            else tab.Title = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
             header.Invalidate();
         };
 
         wv.CoreWebView2.SourceChanged += (_, _) => SyncTabUrlFromEngine(tab);
-        wv.CoreWebView2.NavigationCompleted += (_, _) => SyncTabUrlFromEngine(tab);
+        wv.CoreWebView2.NavigationCompleted += (_, _) =>
+        {
+            SyncTabUrlFromEngine(tab);
+            RecordHistory(tab.Title, tab.Url);
+        };
 
         wv.CoreWebView2.FaviconChanged += async (_, _) =>
         {
-            if (tab.Url == "about:settings" || tab.Url == "about:newtab") return;
+            if (tab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return;
             try
             {
                 using var stream = await wv.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
@@ -1221,6 +1663,15 @@ public class MainForm : Form
         NavigateTo(tab, url);
     }
 
+    private static void CopyDirectory(string sourceDir, string destDir)
+    {
+        Directory.CreateDirectory(destDir);
+        foreach (var file in Directory.GetFiles(sourceDir))
+            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
+        foreach (var dir in Directory.GetDirectories(sourceDir))
+            CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+    }
+
     private void SyncTabUrlFromEngine(TabItem tab)
     {
         if (tab.WebView.CoreWebView2 == null) return;
@@ -1232,20 +1683,18 @@ public class MainForm : Form
 
         if (isInternal)
         {
-            if (tab.Url != "about:settings")
+            if (tab.Url == "about:settings") tab.Title = "Настройки";
+            else if (tab.Url == "about:history") tab.Title = "История";
+            else
             {
                 tab.Url = "about:newtab";
                 tab.Title = "Новая вкладка";
-            }
-            else
-            {
-                tab.Title = "Настройки";
             }
             tab.Favicon?.Dispose();
             tab.Favicon = null;
             tab.Header.Invalidate();
             if (_activeTab == tab)
-                _urlBox.Text = tab.Url == "about:settings" ? "about:settings" : "";
+                _urlBox.Text = tab.Url == "about:newtab" ? "" : tab.Url;
         }
         else
         {
@@ -1271,7 +1720,13 @@ public class MainForm : Form
         _activeTab = target;
         target.LastActive = DateTime.Now;
 
-        if (target.WebView.CoreWebView2 != null)
+        if (target.IsLazyPending)
+        {
+            target.IsLazyPending = false;
+            target.IsSuspended = false;
+            _ = InitializeWebViewForTabAsync(target, target.Url);
+        }
+        else if (target.WebView.CoreWebView2 != null)
         {
             if (target.IsSuspended)
             {
@@ -1348,6 +1803,17 @@ public class MainForm : Form
 
     private void CloseTab(TabItem tab)
     {
+        if (!string.IsNullOrEmpty(tab.Url) && !tab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        {
+            _closedTabs.Push(tab.Url);
+            if (_closedTabs.Count > 15)
+            {
+                var kept = _closedTabs.Take(15).Reverse().ToArray();
+                _closedTabs.Clear();
+                foreach (var u in kept) _closedTabs.Push(u);
+            }
+        }
+
         if (_splitTab == tab) _splitTab = null;
 
         if (_tabs.Count <= 1)
@@ -1398,17 +1864,26 @@ public class MainForm : Form
         splitItem.Click += (_, _) =>
         {
             _splitTab = isSplit ? null : tab;
-            if (_splitTab?.WebView.CoreWebView2 != null && _splitTab.IsSuspended)
+            if (_splitTab != null)
             {
-                _splitTab.WebView.CoreWebView2.Resume();
-                _splitTab.IsSuspended = false;
+                if (_splitTab.IsLazyPending)
+                {
+                    _splitTab.IsLazyPending = false;
+                    _splitTab.IsSuspended = false;
+                    _ = InitializeWebViewForTabAsync(_splitTab, _splitTab.Url);
+                }
+                else if (_splitTab.WebView.CoreWebView2 != null && _splitTab.IsSuspended)
+                {
+                    _splitTab.WebView.CoreWebView2.Resume();
+                    _splitTab.IsSuspended = false;
+                }
             }
             SwitchTab(_activeTab!);
         };
         menu.Items.Add(splitItem);
 
         var bookmarkItem = new ToolStripMenuItem("☆  Добавить вкладку в закладки");
-        bookmarkItem.Enabled = tab.Url != "about:newtab" && tab.Url != "about:settings";
+        bookmarkItem.Enabled = !tab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase);
         bookmarkItem.Click += (_, _) =>
         {
             if (!_config.Bookmarks.Any(b => b.Url == tab.Url))
@@ -1490,20 +1965,21 @@ public class MainForm : Form
             int index = i;
             var bm = _config.Bookmarks[index];
 
-            var btn = new Button
+            var btn = new RoundedButton
             {
                 Text = bm.Title,
-                AutoSize = true,
                 Height = 23,
-                Location = new Point(x, 2),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = BgToolbar,
+                Location = new Point(x, 3),
+                CornerRadius = 8,
+                ParentBgColor = BgToolbar,
+                NormalBackColor = BgToolbar,
+                HoverBackColor = BgTabHover,
+                PressedBackColor = BgTabActive,
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8.5f),
-                Cursor = Cursors.Hand
+                TextPadding = new Padding(8, 0, 8, 0)
             };
-            btn.FlatAppearance.BorderSize = 0;
-            btn.FlatAppearance.MouseOverBackColor = BgTabHover;
+            btn.Width = btn.GetPreferredSize(Size.Empty).Width;
 
             btn.MouseUp += (_, e) =>
             {
@@ -1553,27 +2029,27 @@ public class MainForm : Form
             };
 
             _bookmarkBar.Controls.Add(btn);
-            x += btn.PreferredSize.Width + 4;
+            x += btn.Width + 4;
         }
 
-        var addBmBtn = new Button
+        var addBmBtn = new RoundedButton
         {
             Text = "+",
             Width = 24,
             Height = 23,
-            Location = new Point(x + 2, 2),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgToolbar,
+            Location = new Point(x + 2, 3),
+            CornerRadius = 8,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
             ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
         };
-        addBmBtn.FlatAppearance.BorderSize = 0;
-        addBmBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
         addBmBtn.Click += (_, _) =>
         {
-            string defaultUrl = (_activeTab != null && _activeTab.Url != "about:newtab" && _activeTab.Url != "about:settings") ? _activeTab.Url : "https://";
-            string defaultTitle = (_activeTab != null && _activeTab.Url != "about:newtab" && _activeTab.Url != "about:settings") ? _activeTab.Title : "";
+            string defaultUrl = (_activeTab != null && !_activeTab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) ? _activeTab.Url : "https://";
+            string defaultTitle = (_activeTab != null && !_activeTab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) ? _activeTab.Title : "";
             var created = PromptLinkDialog("Добавить закладку", defaultTitle, defaultUrl);
             if (created != null)
             {
@@ -1590,8 +2066,8 @@ public class MainForm : Form
         using var dlg = new Form
         {
             Text = header,
-            Width = 380,
-            Height = 205,
+            Width = 384,
+            Height = 212,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
@@ -1604,43 +2080,48 @@ public class MainForm : Form
         int dark = 1;
         DwmSetWindowAttribute(dlg.Handle, 20, ref dark, sizeof(int));
 
-        var lblTitle = new Label { Text = "Название:", Left = 16, Top = 14, Width = 330, ForeColor = TextMuted };
-        var txtTitle = new TextBox { Left = 16, Top = 36, Width = 330, Text = titleVal, BackColor = BgInput, ForeColor = TextPrimary, BorderStyle = BorderStyle.FixedSingle };
+        var lblTitle = new Label { Text = "Название:", Left = 16, Top = 12, Width = 336, ForeColor = TextMuted };
+        var titleWrap = new RoundedPanel { Left = 16, Top = 34, Width = 336, Height = 28, CornerRadius = 9, FillColor = BgInput, BorderColor = BorderSubtle, OuterBgColor = BgToolbar, Padding = new Padding(9, 4, 9, 4) };
+        var txtTitle = new TextBox { Dock = DockStyle.Fill, Text = titleVal, BackColor = BgInput, ForeColor = TextPrimary, BorderStyle = BorderStyle.None };
+        titleWrap.Controls.Add(txtTitle);
 
-        var lblUrl = new Label { Text = "Ссылка (URL):", Left = 16, Top = 70, Width = 330, ForeColor = TextMuted };
-        var txtUrl = new TextBox { Left = 16, Top = 92, Width = 330, Text = urlVal, BackColor = BgInput, ForeColor = TextPrimary, BorderStyle = BorderStyle.FixedSingle };
+        var lblUrl = new Label { Text = "Ссылка (URL):", Left = 16, Top = 70, Width = 336, ForeColor = TextMuted };
+        var urlWrap = new RoundedPanel { Left = 16, Top = 92, Width = 336, Height = 28, CornerRadius = 9, FillColor = BgInput, BorderColor = BorderSubtle, OuterBgColor = BgToolbar, Padding = new Padding(9, 4, 9, 4) };
+        var txtUrl = new TextBox { Dock = DockStyle.Fill, Text = urlVal, BackColor = BgInput, ForeColor = TextPrimary, BorderStyle = BorderStyle.None };
+        urlWrap.Controls.Add(txtUrl);
 
-        var okBtn = new Button
+        var okBtn = new RoundedButton
         {
             Text = "Сохранить",
             Left = 176,
-            Top = 132,
-            Width = 82,
-            Height = 28,
-            DialogResult = DialogResult.OK,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = AccentColor,
-            ForeColor = Color.White
+            Top = 134,
+            Width = 86,
+            Height = 30,
+            CornerRadius = 10,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = AccentColor,
+            HoverBackColor = Color.FromArgb(114, 126, 252),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI Semibold", 9f)
         };
-        okBtn.FlatAppearance.BorderSize = 0;
+        okBtn.Click += (_, _) => { dlg.DialogResult = DialogResult.OK; dlg.Close(); };
 
-        var cancelBtn = new Button
+        var cancelBtn = new RoundedButton
         {
             Text = "Отмена",
-            Left = 264,
-            Top = 132,
-            Width = 82,
-            Height = 28,
-            DialogResult = DialogResult.Cancel,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgTabActive,
+            Left = 268,
+            Top = 134,
+            Width = 84,
+            Height = 30,
+            CornerRadius = 10,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgTabActive,
+            HoverBackColor = Color.FromArgb(56, 59, 68),
             ForeColor = TextPrimary
         };
-        cancelBtn.FlatAppearance.BorderSize = 0;
+        cancelBtn.Click += (_, _) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
 
-        dlg.Controls.AddRange(new Control[] { lblTitle, txtTitle, lblUrl, txtUrl, okBtn, cancelBtn });
-        dlg.AcceptButton = okBtn;
-        dlg.CancelButton = cancelBtn;
+        dlg.Controls.AddRange(new Control[] { lblTitle, titleWrap, lblUrl, urlWrap, okBtn, cancelBtn });
 
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
@@ -1696,7 +2177,27 @@ public class MainForm : Form
                 }
             }
         }
-        UpdateRamCounter();
+
+        long currentMb = UpdateRamCounter();
+
+        if (_settings.RamThresholdMb > 0 && currentMb > _settings.RamThresholdMb)
+        {
+            var victim = _tabs
+                .Where(t => t != _activeTab && t != _splitTab && !t.KeepAlive && !t.IsSuspended && t.WebView.CoreWebView2 != null)
+                .OrderBy(t => t.LastActive)
+                .FirstOrDefault();
+
+            if (victim != null)
+            {
+                victim.WebView.Visible = false;
+                if (await victim.WebView.CoreWebView2!.TrySuspendAsync())
+                {
+                    victim.IsSuspended = true;
+                    victim.Header.Invalidate();
+                    UpdateRamCounter();
+                }
+            }
+        }
     }
 
     private static long GetTaskManagerMemoryBytes(Process proc)
@@ -1707,7 +2208,7 @@ public class MainForm : Form
         return proc.WorkingSet64;
     }
 
-    private void UpdateRamCounter()
+    private long UpdateRamCounter()
     {
         try
         {
@@ -1731,8 +2232,9 @@ public class MainForm : Form
             _ramLabel.ForeColor = mb < 550
                 ? Color.FromArgb(110, 215, 145)
                 : (mb < 850 ? Color.FromArgb(240, 195, 90) : Color.FromArgb(240, 110, 110));
+            return mb;
         }
-        catch { }
+        catch { return 0; }
     }
 
     private string GetSearchUrlPrefix() => _settings.SearchEngine switch
@@ -1743,7 +2245,7 @@ public class MainForm : Form
         _ => "https://duckduckgo.com/?q="
     };
 
-    private void NavigateTo(TabItem tab, string input)
+    private async void NavigateTo(TabItem tab, string input)
     {
         input = input.Trim();
         if (input.Equals("about:settings", StringComparison.OrdinalIgnoreCase))
@@ -1753,9 +2255,21 @@ public class MainForm : Form
             tab.Favicon?.Dispose();
             tab.Favicon = null;
             tab.Header.Invalidate();
-            if (_activeTab == tab)
-                _urlBox.Text = "about:settings";
-            tab.WebView.NavigateToString(GetSettingsHtml());
+            if (_activeTab == tab) _urlBox.Text = "about:settings";
+            if (tab.WebView.CoreWebView2 != null)
+                tab.WebView.NavigateToString(await GetSettingsHtmlAsync(tab.WebView.CoreWebView2));
+            return;
+        }
+
+        if (input.Equals("about:history", StringComparison.OrdinalIgnoreCase))
+        {
+            tab.Url = "about:history";
+            tab.Title = "История";
+            tab.Favicon?.Dispose();
+            tab.Favicon = null;
+            tab.Header.Invalidate();
+            if (_activeTab == tab) _urlBox.Text = "about:history";
+            tab.WebView.NavigateToString(GetHistoryHtml());
             return;
         }
 
@@ -1766,8 +2280,7 @@ public class MainForm : Form
             tab.Favicon?.Dispose();
             tab.Favicon = null;
             tab.Header.Invalidate();
-            if (_activeTab == tab)
-                _urlBox.Text = "";
+            if (_activeTab == tab) _urlBox.Text = "";
             tab.WebView.NavigateToString(GetNewTabHtml());
             return;
         }
@@ -1826,7 +2339,7 @@ public class MainForm : Form
           h1 { font-weight: 600; font-size: 26px; margin-bottom: 22px; letter-spacing: 0.5px; color: #9ea4b3; }
           form { width: 100%; max-width: 520px; margin-bottom: 34px; }
           input {
-            width: 100%; padding: 14px 20px; border-radius: 14px;
+            width: 100%; padding: 14px 22px; border-radius: 999px;
             border: 1px solid #2e313a; background: #1b1c21; color: #fff;
             font-size: 15px; outline: none; transition: 0.15s;
           }
@@ -1835,24 +2348,24 @@ public class MainForm : Form
           .tile-wrap { position: relative; }
           .tile {
             display: flex; align-items: center; justify-content: center;
-            height: 48px; padding: 0 12px; border-radius: 12px; background: #1b1c21;
+            height: 48px; padding: 0 14px; border-radius: 16px; background: #1b1c21;
             border: 1px solid #282a32; color: #d5d8e2; text-decoration: none;
             font-size: 14px; font-weight: 500; transition: 0.15s;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
           }
           .tile-wrap:hover .tile { background: #262830; border-color: #6370f5; color: #fff; transform: translateY(-1px); }
           .tile-actions {
-            position: absolute; top: 4px; right: 5px; display: none; gap: 3px;
+            position: absolute; top: 4px; right: 6px; display: none; gap: 3px;
           }
           .tile-wrap:hover .tile-actions { display: flex; }
           .tile-actions button {
-            width: 18px; height: 18px; border: none; border-radius: 5px;
+            width: 18px; height: 18px; border: none; border-radius: 50%;
             background: #323540; color: #cfd3df; font-size: 11px; line-height: 1;
             cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center;
           }
           .tile-actions button:hover { background: #6370f5; color: #fff; }
           .add-tile {
-            height: 48px; border-radius: 12px; background: #16171b;
+            height: 48px; border-radius: 16px; background: #16171b;
             border: 1px dashed #343846; color: #8c92a4; font-size: 20px;
             cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: center;
           }
@@ -1875,7 +2388,89 @@ public class MainForm : Form
         """;
     }
 
-    private string GetSettingsHtml()
+    private string GetHistoryHtml()
+    {
+        var itemsHtml = new StringBuilder();
+        if (File.Exists(_historyPath))
+        {
+            try
+            {
+                var lines = File.ReadLines(_historyPath).Reverse().Take(250);
+                foreach (var line in lines)
+                {
+                    var item = JsonSerializer.Deserialize<HistoryEntry>(line);
+                    if (item == null) continue;
+                    string safeTitle = WebUtility.HtmlEncode(item.Title);
+                    string safeUrl = WebUtility.HtmlEncode(item.Url);
+                    string safeTime = WebUtility.HtmlEncode(item.Time);
+                    itemsHtml.Append($"""
+                    <a class="item" href="{safeUrl}" data-search="{safeTitle.ToLowerInvariant()} {safeUrl.ToLowerInvariant()}">
+                      <div class="meta">
+                        <div class="t">{safeTitle}</div>
+                        <div class="u">{safeUrl}</div>
+                      </div>
+                      <div class="time">{safeTime}</div>
+                    </a>
+                    """);
+                }
+            }
+            catch { }
+        }
+
+        if (itemsHtml.Length == 0)
+            itemsHtml.Append("<div class='empty'>История посещений пуста</div>");
+
+        return $$"""
+        <!DOCTYPE html>
+        <html lang="ru">
+        <head>
+        <meta charset="utf-8">
+        <title>История — LiteBrowser</title>
+        <style>
+          * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+          body { margin: 0; padding: 36px 20px; background: #121316; color: #eceef2; display: flex; justify-content: center; }
+          .wrap { width: 100%; max-width: 720px; }
+          .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; gap: 12px; }
+          h1 { font-size: 22px; font-weight: 600; margin: 0; }
+          input {
+            flex: 1; max-width: 340px; padding: 9px 16px; border-radius: 999px;
+            border: 1px solid #323540; background: #1b1c20; color: #fff; font-size: 13px; outline: none;
+          }
+          input:focus { border-color: #6370f5; }
+          button {
+            background: #272932; color: #eceef2; border: 1px solid #383b47;
+            border-radius: 999px; padding: 8px 16px; font-size: 13px; cursor: pointer;
+          }
+          button:hover { border-color: #e05252; color: #ff8080; }
+          .list { background: #1b1c20; border: 1px solid #2b2d35; border-radius: 16px; overflow: hidden; }
+          .item {
+            display: flex; justify-content: space-between; align-items: center; gap: 16px;
+            padding: 12px 18px; border-top: 1px solid #25272f; text-decoration: none; color: inherit;
+          }
+          .item:first-child { border-top: none; }
+          .item:hover { background: #24262e; }
+          .meta { min-width: 0; flex: 1; }
+          .t { font-size: 14px; font-weight: 500; color: #eceef2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .u { font-size: 12px; color: #7e8496; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+          .time { font-size: 12px; color: #6e7485; white-space: nowrap; }
+          .empty { padding: 48px; text-align: center; color: #8c92a4; font-size: 14px; }
+        </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <div class="top">
+              <h1>История</h1>
+              <input type="text" placeholder="Поиск по истории..." oninput="const q=this.value.toLowerCase(); document.querySelectorAll('.item').forEach(el => el.style.display = el.dataset.search.includes(q) ? 'flex' : 'none');">
+              <button onclick="window.chrome.webview.postMessage('clear_history')">Очистить историю</button>
+            </div>
+            <div class="list">{{itemsHtml}}</div>
+          </div>
+        </body>
+        </html>
+        """;
+    }
+
+    private async Task<string> GetSettingsHtmlAsync(CoreWebView2 core)
     {
         string selDdg = _settings.SearchEngine == "duckduckgo" ? "selected" : "";
         string selGoogle = _settings.SearchEngine == "google" ? "selected" : "";
@@ -1887,12 +2482,47 @@ public class MainForm : Form
         string sus60 = _settings.SuspendTimeoutSeconds == 60 ? "selected" : "";
         string sus0 = _settings.SuspendTimeoutSeconds == 0 ? "selected" : "";
 
+        string ram500 = _settings.RamThresholdMb == 500 ? "selected" : "";
+        string ram650 = _settings.RamThresholdMb == 650 ? "selected" : "";
+        string ram850 = _settings.RamThresholdMb == 850 ? "selected" : "";
+        string ram0 = _settings.RamThresholdMb == 0 ? "selected" : "";
+
         string lim1 = _settings.RendererProcessLimit == 1 ? "selected" : "";
         string lim2 = _settings.RendererProcessLimit == 2 ? "selected" : "";
         string lim4 = _settings.RendererProcessLimit == 4 ? "selected" : "";
 
+        string adChecked = _settings.AdBlockEnabled ? "checked" : "";
+        string sesChecked = _settings.RestoreSession ? "checked" : "";
         string bmChecked = _settings.ShowBookmarksBar ? "checked" : "";
         string safeDataDir = WebUtility.HtmlEncode(_dataDir);
+
+        var extListHtml = new StringBuilder();
+        try
+        {
+            var exts = await core.Profile.GetBrowserExtensionsAsync();
+            if (exts.Count == 0)
+            {
+                extListHtml.Append("<div class='desc' style='padding:6px 0;'>Установленных расширений пока нет</div>");
+            }
+            else
+            {
+                foreach (var ext in exts)
+                {
+                    string safeName = WebUtility.HtmlEncode(ext.Name);
+                    string safeId = WebUtility.HtmlEncode(ext.Id);
+                    extListHtml.Append($"""
+                    <div class="row">
+                      <div>
+                        <div class="title">{safeName}</div>
+                        <div class="desc">ID: {safeId}</div>
+                      </div>
+                      <button class="btn" onclick="window.chrome.webview.postMessage('remove_ext:{safeId}')">Удалить</button>
+                    </div>
+                    """);
+                }
+            }
+        }
+        catch { }
 
         return $$"""
         <!DOCTYPE html>
@@ -1902,39 +2532,24 @@ public class MainForm : Form
         <title>Настройки — LiteBrowser</title>
         <style>
           * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-          body {
-            margin: 0; padding: 36px 20px; background: #121316; color: #eceef2;
-            display: flex; justify-content: center;
-          }
+          body { margin: 0; padding: 36px 20px; background: #121316; color: #eceef2; display: flex; justify-content: center; }
           .wrap { width: 100%; max-width: 680px; }
           h1 { font-size: 22px; font-weight: 600; margin: 0 0 22px 0; }
-          .card {
-            background: #1b1c20; border: 1px solid #2b2d35; border-radius: 12px;
-            padding: 18px 20px; margin-bottom: 16px;
-          }
-          .card h2 {
-            font-size: 14px; font-weight: 600; color: #9aa0b0;
-            text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 14px 0;
-          }
-          .row {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 0; border-top: 1px solid #25272f; gap: 16px;
-          }
+          .card { background: #1b1c20; border: 1px solid #2b2d35; border-radius: 16px; padding: 18px 22px; margin-bottom: 16px; }
+          .card h2 { font-size: 13px; font-weight: 600; color: #9aa0b0; text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 14px 0; }
+          .row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid #25272f; gap: 16px; }
           .row:first-of-type { border-top: none; padding-top: 0; }
           .row:last-of-type { padding-bottom: 0; }
           .title { font-size: 14px; font-weight: 500; color: #eceef2; }
           .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; }
           select, button.btn {
             background: #272932; color: #eceef2; border: 1px solid #383b47;
-            border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; outline: none;
+            border-radius: 999px; padding: 7px 15px; font-size: 13px; cursor: pointer; outline: none;
           }
           select:hover, button.btn:hover { border-color: #6370f5; }
           button.primary { background: #6370f5; border-color: #6370f5; color: #fff; font-weight: 500; }
           button.primary:hover { background: #525fe0; }
-          .badge {
-            display: inline-block; padding: 3px 9px; border-radius: 6px;
-            background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600;
-          }
+          .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600; }
           input[type="checkbox"] { width: 18px; height: 18px; accent-color: #6370f5; cursor: pointer; }
         </style>
         </head>
@@ -1960,6 +2575,13 @@ public class MainForm : Form
               <h2>Оптимизация и оперативная память</h2>
               <div class="row">
                 <div>
+                  <div class="title">Блокировщик рекламы и трекеров</div>
+                  <div class="desc">Режет рекламные скрипты до загрузки — экономит 15–30% ОЗУ (заблокировано: {{_blockedRequestsCount}})</div>
+                </div>
+                <input type="checkbox" {{adChecked}} onchange="window.chrome.webview.postMessage('set_adblock:' + (this.checked ? '1' : '0'))">
+              </div>
+              <div class="row">
+                <div>
                   <div class="title">Автозаморозка фоновых вкладок</div>
                   <div class="desc">Выгружает неактивные вкладки из ОЗУ (закреплённые вкладки не трогает)</div>
                 </div>
@@ -1968,6 +2590,18 @@ public class MainForm : Form
                   <option value="20" {{sus20}}>Через 20 сек (рекомендуется)</option>
                   <option value="60" {{sus60}}>Через 60 сек</option>
                   <option value="0" {{sus0}}>Отключить</option>
+                </select>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Порог автозаморозки по ОЗУ</div>
+                  <div class="desc">Принудительно усыпляет самую старую вкладку при превышении лимита памяти</div>
+                </div>
+                <select onchange="window.chrome.webview.postMessage('set_ramlimit:' + this.value)">
+                  <option value="500" {{ram500}}>500 МБ (жёсткий режим)</option>
+                  <option value="650" {{ram650}}>650 МБ (баланс)</option>
+                  <option value="850" {{ram850}}>850 МБ</option>
+                  <option value="0" {{ram0}}>Без порога</option>
                 </select>
               </div>
               <div class="row">
@@ -1991,7 +2625,14 @@ public class MainForm : Form
             </div>
 
             <div class="card">
-              <h2>Поиск и интерфейс</h2>
+              <h2>Вкладки, поиск и интерфейс</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Восстанавливать вкладки при запуске</div>
+                  <div class="desc">Фоновые вкладки восстанавливаются в спящем режиме (0 МБ до клика)</div>
+                </div>
+                <input type="checkbox" {{sesChecked}} onchange="window.chrome.webview.postMessage('set_session:' + (this.checked ? '1' : '0'))">
+              </div>
               <div class="row">
                 <div>
                   <div class="title">Поисковая система</div>
@@ -2014,17 +2655,25 @@ public class MainForm : Form
             </div>
 
             <div class="card">
-              <h2>Расширения и данные профиля</h2>
+              <h2>Расширения</h2>
+              {{extListHtml}}
               <div class="row">
                 <div>
-                  <div class="title">Папка распакованных расширений</div>
-                  <div class="desc">Поместите папку с manifest.json внутрь extensions/</div>
+                  <div class="title">Добавить распакованное расширение</div>
+                  <div class="desc">Укажите папку с файлом manifest.json</div>
                 </div>
-                <button class="btn" onclick="window.chrome.webview.postMessage('open_ext_folder')">Открыть extensions</button>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn primary" onclick="window.chrome.webview.postMessage('install_ext')">Установить из папки</button>
+                  <button class="btn" onclick="window.chrome.webview.postMessage('open_ext_folder')">Папка extensions</button>
+                </div>
               </div>
+            </div>
+
+            <div class="card">
+              <h2>Данные профиля</h2>
               <div class="row">
                 <div>
-                  <div class="title">Директория профиля и настроек</div>
+                  <div class="title">Директория профиля, истории и blocklist.txt</div>
                   <div class="desc">{{safeDataDir}}</div>
                 </div>
                 <button class="btn" onclick="window.chrome.webview.postMessage('open_data_folder')">Открыть папку</button>
@@ -2043,49 +2692,49 @@ public class MainForm : Form
         """;
     }
 
-    private Button CreateWindowControlButton(string symbol, bool isClose, Action onClick)
+    private RoundedButton CreateWindowControlButton(string symbol, bool isClose, Action onClick)
     {
-        var btn = new Button
+        var btn = new RoundedButton
         {
             Text = symbol,
-            Width = 46,
-            Height = 38,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgWindow,
+            Width = 40,
+            Height = 28,
+            CornerRadius = 9,
+            ParentBgColor = BgWindow,
+            NormalBackColor = BgWindow,
+            HoverBackColor = isClose ? Color.FromArgb(225, 32, 48) : BgTabHover,
+            PressedBackColor = isClose ? Color.FromArgb(190, 24, 38) : BgTabActive,
             ForeColor = TextMuted,
             Font = new Font("Segoe UI", 9.5f),
-            TextAlign = ContentAlignment.MiddleCenter,
             TabStop = false
         };
-        btn.FlatAppearance.BorderSize = 0;
-        btn.FlatAppearance.MouseOverBackColor = isClose ? Color.FromArgb(232, 17, 35) : BgTabHover;
         btn.MouseEnter += (_, _) => btn.ForeColor = Color.White;
         btn.MouseLeave += (_, _) => btn.ForeColor = TextMuted;
         btn.Click += (_, _) => onClick();
         return btn;
     }
 
-    private Button CreateNavButton(string text, Action onClick)
+    private RoundedButton CreateNavButton(string text, Action onClick)
     {
-        var btn = new Button
+        var btn = new RoundedButton
         {
             Text = text,
             Dock = DockStyle.Left,
-            Width = 32,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = BgToolbar,
+            Width = 30,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
             ForeColor = TextPrimary,
-            Font = new Font("Segoe UI", 10.5f),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 10.5f)
         };
-        btn.FlatAppearance.BorderSize = 0;
-        btn.FlatAppearance.MouseOverBackColor = BgTabHover;
         btn.Click += (_, _) => onClick();
         return btn;
     }
 
-    private static Control CreateSpacer(int width) => new Panel { Dock = DockStyle.Left, Width = width };
-    private static Control CreateSpacerRight(int width) => new Panel { Dock = DockStyle.Right, Width = width };
+    private static Control CreateSpacer(int width) => new Panel { Dock = DockStyle.Left, Width = width, BackColor = BgToolbar };
+    private static Control CreateSpacerRight(int width) => new Panel { Dock = DockStyle.Right, Width = width, BackColor = BgToolbar };
 }
 
 public sealed class TabHeaderControl : Control
@@ -2146,19 +2795,12 @@ public sealed class TabHeaderControl : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(MainForm.BgWindow);
 
-        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         Color fill = IsActive ? MainForm.BgTabActive : (_hovered ? MainForm.BgTabHover : MainForm.BgWindow);
 
-        using (var path = CreateRoundedRect(rect, 8))
-        using (var brush = new SolidBrush(fill))
-        {
-            g.FillPath(brush, path);
-            if (IsActive)
-            {
-                using var borderPen = new Pen(Color.FromArgb(65, 68, 78), 1);
-                g.DrawPath(borderPen, path);
-            }
-        }
+        UiShape.FillRounded(g, fill, rect, 11f);
+        if (IsActive)
+            UiShape.DrawRounded(g, Color.FromArgb(65, 68, 78), 1f, rect, 11f);
 
         int textLeft = 10;
 
@@ -2205,23 +2847,25 @@ public sealed class TabHeaderControl : Control
             );
         }
     }
-
-    private static GraphicsPath CreateRoundedRect(Rectangle bounds, int radius)
-    {
-        int d = radius * 2;
-        var path = new GraphicsPath();
-        path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
-        path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
-        path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
-        path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
 }
 
 public class DarkMenuRenderer : ToolStripProfessionalRenderer
 {
     public DarkMenuRenderer() : base(new DarkColorTable()) { }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (e.Item.Selected && e.Item.Enabled)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new RectangleF(4f, 1f, e.Item.Width - 8f, e.Item.Height - 2f);
+            UiShape.FillRounded(e.Graphics, Color.FromArgb(52, 55, 64), rect, 7f);
+        }
+        else
+        {
+            base.OnRenderMenuItemBackground(e);
+        }
+    }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
@@ -2233,14 +2877,14 @@ public class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
         int y = e.Item.Height / 2;
         using var pen = new Pen(Color.FromArgb(52, 54, 62));
-        e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+        e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
     }
 }
 
 public class DarkColorTable : ProfessionalColorTable
 {
     public override Color MenuItemSelected => Color.FromArgb(52, 55, 64);
-    public override Color MenuItemBorder => Color.FromArgb(52, 55, 64);
+    public override Color MenuItemBorder => Color.Transparent;
     public override Color MenuBorder => Color.FromArgb(55, 58, 68);
     public override Color ToolStripDropDownBackground => Color.FromArgb(32, 33, 38);
     public override Color ImageMarginGradientBegin => Color.FromArgb(32, 33, 38);

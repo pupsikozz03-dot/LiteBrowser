@@ -1,4 +1,3 @@
-@'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1725,4 +1724,3 @@ public class DarkColorTable : ProfessionalColorTable
     public override Color ImageMarginGradientMiddle => Color.FromArgb(32, 33, 38);
     public override Color ImageMarginGradientEnd => Color.FromArgb(32, 33, 38);
 }
-'@ | Set-Content .\Program.cs -Encoding UTF8

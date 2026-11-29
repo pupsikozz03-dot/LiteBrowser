@@ -1,6 +1,7 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$Version,
-    [string]$Notes = "Обновление $Version"
+    [Parameter(Mandatory=$true)][string]$Title,
+    [Parameter(Mandatory=$true)][string[]]$Changes
 )
 
 Stop-Process -Name LiteBrowser -Force -ErrorAction SilentlyContinue
@@ -24,18 +25,20 @@ $iscc = @(
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
-if (-not $iscc) {
-    winget install --id JRSoftware.InnoSetup -e --source winget
-    $iscc = @(
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-}
-
 & $iscc .\installer.iss
 
+$bullets = ($Changes | ForEach-Object { "* $_" }) -join "`n"
+$formattedNotes = @"
+### $Title
+
+**Что нового:**
+$bullets
+
+---
+*Скачайте `LiteBrowser-Setup-$Version.exe` ниже для чистой установки или обновитесь прямо из браузера по кнопке **«⬆ Обновить Lite»**.*
+"@
+
 git add .
-git commit -m "${Version}: $Notes"
+git commit -m "${Version}: $Title"
 git push
-gh release create $Version ".\installer\LiteBrowser-Setup-$Version.exe" --title "LiteBrowser $Version" --notes "$Notes"
+gh release create $Version ".\installer\LiteBrowser-Setup-$Version.exe" --title "LiteBrowser $Version — $Title" --notes $formattedNotes

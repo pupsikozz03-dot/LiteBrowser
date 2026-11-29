@@ -1,0 +1,5 @@
+﻿bin/
+obj/
+UserData/
+links.json
+*.user

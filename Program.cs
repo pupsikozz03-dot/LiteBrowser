@@ -64,7 +64,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.3";
+    public const string CurrentVersion = "1.4";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]

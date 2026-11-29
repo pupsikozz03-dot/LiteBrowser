@@ -72,7 +72,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.5";
+    public const string CurrentVersion = "1.6";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -170,6 +170,7 @@ public class MainForm : Form
     public MainForm()
     {
         Text = "LiteBrowser";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         Width = 1360;
         Height = 840;
         MinimumSize = new Size(760, 480);

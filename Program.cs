@@ -394,7 +394,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.9.1";
+    public const string CurrentVersion = "1.9.2";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -895,7 +895,7 @@ public class MainForm : Form
     private string BuildProxyArgument()
     {
         if (!_settings.ProxyMode.Equals("proxy", StringComparison.OrdinalIgnoreCase))
-            return "";
+            return "--no-proxy-server ";
 
         string rawAddr = (_settings.ProxyAddress ?? "").Trim();
         if (string.IsNullOrEmpty(rawAddr))

@@ -154,15 +154,23 @@ public static class VectorIcons
                 break;
 
             case "settings":
-                g.DrawEllipse(pen, cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
-                for (int i = 0; i < 8; i++)
+                var gearPts = new List<PointF>();
+                int teeth = 6;
+                float rInner = 3.9f;
+                float rOuter = 5.6f;
+                for (int i = 0; i < teeth; i++)
                 {
-                    double ang = i * Math.PI / 4.0;
-                    float cos = (float)Math.Cos(ang);
-                    float sin = (float)Math.Sin(ang);
-                    g.DrawLine(pen,
-                        cx + cos * 4.1f, cy + sin * 4.1f,
-                        cx + cos * 5.8f, cy + sin * 5.8f);
+                    double baseAng = i * (2.0 * Math.PI / teeth);
+                    double step = (2.0 * Math.PI / teeth) / 4.0;
+                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng - step * 1.3) * rInner, cy + (float)Math.Sin(baseAng - step * 1.3) * rInner));
+                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng - step * 0.75) * rOuter, cy + (float)Math.Sin(baseAng - step * 0.75) * rOuter));
+                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng + step * 0.75) * rOuter, cy + (float)Math.Sin(baseAng + step * 0.75) * rOuter));
+                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng + step * 1.3) * rInner, cy + (float)Math.Sin(baseAng + step * 1.3) * rInner));
+                }
+                using (var gearPen = new Pen(color, 1.35f) { LineJoin = LineJoin.Round })
+                {
+                    g.DrawPolygon(gearPen, gearPts.ToArray());
+                    g.DrawEllipse(gearPen, cx - 1.9f, cy - 1.9f, 3.8f, 3.8f);
                 }
                 break;
 
@@ -471,7 +479,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.10.2";
+    public const string CurrentVersion = "1.10.3";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -3723,14 +3731,15 @@ public sealed class TabHeaderControl : Control
                 using var hoverBrush = new SolidBrush(Color.FromArgb(85, 88, 100));
                 g.FillEllipse(hoverBrush, closeRect);
             }
-            TextRenderer.DrawText(
-                g,
-                "×",
-                new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                closeRect,
-                _closeHovered ? Color.White : MainForm.TextMuted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
-            );
+            float ccx = closeRect.X + closeRect.Width / 2f;
+            float ccy = closeRect.Y + closeRect.Height / 2f;
+            using var xPen = new Pen(_closeHovered ? Color.White : MainForm.TextMuted, 1.45f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+            g.DrawLine(xPen, ccx - 3.0f, ccy - 3.0f, ccx + 3.0f, ccy + 3.0f);
+            g.DrawLine(xPen, ccx + 3.0f, ccy - 3.0f, ccx - 3.0f, ccy + 3.0f);
         }
     }
 }

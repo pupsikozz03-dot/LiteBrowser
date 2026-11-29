@@ -246,6 +246,7 @@ public sealed class RoundedButton : Control
 
     public int CornerRadius { get; set; } = 9;
     public string IconName { get; set; } = "";
+    public int BadgeCount { get; set; }
     public Color NormalBackColor { get; set; } = Color.FromArgb(27, 28, 32);
     public Color HoverBackColor { get; set; } = Color.FromArgb(38, 40, 46);
     public Color PressedBackColor { get; set; } = Color.FromArgb(48, 50, 58);
@@ -294,6 +295,19 @@ public sealed class RoundedButton : Control
         if (!string.IsNullOrEmpty(IconName) && string.IsNullOrEmpty(Text))
         {
             VectorIcons.Draw(g, IconName, new Rectangle(0, 0, Width, Height), contentColor);
+            if (BadgeCount > 0)
+            {
+                var badgeRect = new RectangleF(Width - 14f, 2f, 12f, 12f);
+                UiShape.FillRounded(g, Color.FromArgb(99, 112, 245), badgeRect, 6f);
+                TextRenderer.DrawText(
+                    g,
+                    BadgeCount > 9 ? "9+" : BadgeCount.ToString(),
+                    new Font("Segoe UI", 6.5f, FontStyle.Bold),
+                    Rectangle.Round(badgeRect),
+                    Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
+                );
+            }
             return;
         }
 
@@ -437,6 +451,7 @@ public class DownloadEntry
     public long BytesReceived { get; set; }
     public long TotalBytes { get; set; }
     public CoreWebView2DownloadState State { get; set; } = CoreWebView2DownloadState.InProgress;
+    public string InterruptReason { get; set; } = "";
     public CoreWebView2DownloadOperation? Operation { get; set; }
 }
 
@@ -456,7 +471,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.10";
+    public const string CurrentVersion = "1.10.1";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -1554,19 +1569,10 @@ public class MainForm : Form
     private void UpdateDownloadsButtonIndicator()
     {
         int activeCount = _downloads.Count(d => d.State == CoreWebView2DownloadState.InProgress);
-        if (activeCount > 0)
-        {
-            _downloadsBtn.IconName = "";
-            _downloadsBtn.Text = $"{activeCount}";
-            _downloadsBtn.Font = new Font("Segoe UI Semibold", 9f);
-            _downloadsBtn.ForeColor = AccentColor;
-        }
-        else
-        {
-            _downloadsBtn.Text = "";
-            _downloadsBtn.IconName = "downloads";
-            _downloadsBtn.ForeColor = TextMuted;
-        }
+        _downloadsBtn.Text = "";
+        _downloadsBtn.IconName = "downloads";
+        _downloadsBtn.BadgeCount = activeCount;
+        _downloadsBtn.ForeColor = activeCount > 0 ? AccentColor : TextMuted;
         _downloadsBtn.Invalidate();
     }
 
@@ -1624,7 +1630,7 @@ public class MainForm : Form
                     ? $"{FormatBytes(item.BytesReceived)} / {FormatBytes(item.TotalBytes)} ({(int)(item.BytesReceived * 100 / item.TotalBytes)}%)"
                     : $"{FormatBytes(item.BytesReceived)} — Загрузка...",
                 CoreWebView2DownloadState.Completed => $"{FormatBytes(item.BytesReceived)} • Завершено",
-                _ => "Прервано"
+                _ => string.IsNullOrEmpty(item.InterruptReason) ? "Прервано" : $"Прервано ({item.InterruptReason})"
             };
 
             var statusLbl = new Label
@@ -2030,6 +2036,7 @@ public class MainForm : Form
         wv.CoreWebView2.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
         wv.CoreWebView2.Settings.IsStatusBarEnabled = false;
         wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+        wv.CoreWebView2.Settings.IsReputationCheckingRequired = false;
 
         // Перехват запросов разрешений (микрофон, камера, геолокация и др.) в фирменный UI
         wv.CoreWebView2.PermissionRequested += (_, e) =>
@@ -2092,17 +2099,24 @@ public class MainForm : Form
             };
             _downloads.Add(entry);
 
+            DateTime lastUiTick = DateTime.MinValue;
             op.BytesReceivedChanged += (_, _) =>
             {
                 entry.BytesReceived = (long)op.BytesReceived;
                 entry.TotalBytes = (long)(op.TotalBytesToReceive ?? 0);
-                if (_downloadsFlyout.Visible) RebuildDownloadsList();
+                if (_downloadsFlyout.Visible && (DateTime.Now - lastUiTick).TotalMilliseconds >= 150)
+                {
+                    lastUiTick = DateTime.Now;
+                    RebuildDownloadsList();
+                }
             };
 
             op.StateChanged += (_, _) =>
             {
                 entry.State = op.State;
                 entry.BytesReceived = (long)op.BytesReceived;
+                if (op.State == CoreWebView2DownloadState.Interrupted)
+                    entry.InterruptReason = op.InterruptReason.ToString();
                 UpdateDownloadsButtonIndicator();
                 if (_downloadsFlyout.Visible) RebuildDownloadsList();
             };

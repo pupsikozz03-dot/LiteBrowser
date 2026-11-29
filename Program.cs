@@ -377,7 +377,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.8.2";
+    public const string CurrentVersion = "1.8.3";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -1017,13 +1017,32 @@ public class MainForm : Form
             return;
         }
 
-        string notesPreview = string.IsNullOrWhiteSpace(_latestNotes)
-            ? "Доступна новая версия браузера."
-            : _latestNotes.Trim();
+        string notesPreview = "Доступна новая версия браузера.";
+        if (!string.IsNullOrWhiteSpace(_latestNotes))
+        {
+            string raw = _latestNotes.Replace("\r\n", "\n");
+            int sepIdx = raw.IndexOf("\n---", StringComparison.Ordinal);
+            if (sepIdx >= 0) raw = raw[..sepIdx];
+
+            var cleanLines = raw.Split('\n')
+                .Select(l => l.Trim())
+                .Where(l => !l.StartsWith("## "))
+                .Select(l =>
+                {
+                    if (l.StartsWith("### ")) l = l[4..];
+                    else if (l.StartsWith("- ")) l = "• " + l[2..];
+                    else if (l.StartsWith("* ")) l = "• " + l[2..];
+                    return l.Replace("**", "").Replace("`", "");
+                });
+
+            string cleaned = string.Join("\n", cleanLines).Trim();
+            if (!string.IsNullOrWhiteSpace(cleaned))
+                notesPreview = cleaned;
+        }
 
         var res = MessageBox.Show(
             this,
-            $"Доступна новая версия LiteBrowser {_latestVersionTag} (установлена v{CurrentVersion}).\n\nЧто нового:\n{notesPreview}\n\nСкачать и установить автоматически?",
+            $"Доступна новая версия LiteBrowser {_latestVersionTag} (установлена v{CurrentVersion}).\n\n{notesPreview}\n\nСкачать и установить автоматически?",
             "Обновление LiteBrowser",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Information

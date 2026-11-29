@@ -70,7 +70,6 @@ $iscc = @(
 & $iscc .\installer.iss
 
 $bullets = ($Changes | ForEach-Object { "- $_" }) -join "`n"
-$bt = [char]96
 $headingIcon = if ($Fix) { "🛠️" } else { "⚡" }
 $sectionTitle = if ($Fix) { "### 🔧 Что исправлено" } else { "### ✨ Что нового" }
 
@@ -84,13 +83,7 @@ if (-not [string]::IsNullOrWhiteSpace($Summary)) {
 }
 $noteLines += @(
     $sectionTitle,
-    $bullets,
-    "",
-    "---",
-    "",
-    "### 📦 Как установить или обновиться",
-    "- **Если браузер уже установлен:** нажмите кнопку **«⬆ Обновить Lite»** в верхней панели — обновление скачается и установится автоматически.",
-    "- **Новая установка:** скачайте файл ${bt}LiteBrowser-Setup-$Version.exe${bt} из раздела **Assets** ниже и запустите его (права администратора не требуются)."
+    $bullets
 )
 $formattedNotes = $noteLines -join "`n"
 

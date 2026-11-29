@@ -1,14 +1,14 @@
 ﻿[Setup]
 AppId={{8E4A9B21-3C7D-4F12-9A5E-1D2B3C4E5F60}
 AppName=LiteBrowser
-AppVersion=1.8.3
+AppVersion=1.9
 AppPublisher=pupsikozz03-dot
 AppPublisherURL=https://github.com/pupsikozz03-dot/LiteBrowser
 DefaultDirName={localappdata}\Programs\LiteBrowser
 DefaultGroupName=LiteBrowser
 DisableProgramGroupPage=yes
 OutputDir=.\installer
-OutputBaseFilename=LiteBrowser-Setup-v1.8.3
+OutputBaseFilename=LiteBrowser-Setup-v1.9
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

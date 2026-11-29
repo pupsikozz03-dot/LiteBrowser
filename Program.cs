@@ -329,6 +329,23 @@ public class BrowserSettings
     public bool ShowBookmarksBar { get; set; } = true;
     public bool AdBlockEnabled { get; set; } = true;
     public bool RestoreSession { get; set; } = true;
+
+    // Настройки ВПН / Прокси
+    public string ProxyMode { get; set; } = "direct"; // direct | proxy
+    public string ProxyPreset { get; set; } = "happ"; // happ | incy | custom
+    public string ProxyAddress { get; set; } = "socks5://127.0.0.1:10808";
+    public string ProxyRoutingMode { get; set; } = "all"; // all | exclude | include
+    public string ProxyDomains { get; set; } = "youtube.com\ndiscord.com";
+}
+
+public class ProxyPayload
+{
+    public string ProxyMode { get; set; } = "direct";
+    public string ProxyPreset { get; set; } = "happ";
+    public string ProxyAddress { get; set; } = "socks5://127.0.0.1:10808";
+    public string ProxyRoutingMode { get; set; } = "all";
+    public string ProxyDomains { get; set; } = "";
+    public bool Restart { get; set; }
 }
 
 public class HistoryEntry
@@ -377,7 +394,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.8.3";
+    public const string CurrentVersion = "1.9";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -873,6 +890,82 @@ public class MainForm : Form
 
         Load += async (_, _) => await InitEngineAsync();
         FormClosing += (_, _) => SaveSession();
+    }
+
+    private string BuildProxyArgument()
+    {
+        if (!_settings.ProxyMode.Equals("proxy", StringComparison.OrdinalIgnoreCase))
+            return "";
+
+        string rawAddr = (_settings.ProxyAddress ?? "").Trim();
+        if (string.IsNullOrEmpty(rawAddr))
+            return "";
+
+        string pacProxyDirective;
+        if (rawAddr.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
+            pacProxyDirective = "SOCKS5 " + rawAddr["socks5://".Length..];
+        else if (rawAddr.StartsWith("socks://", StringComparison.OrdinalIgnoreCase))
+            pacProxyDirective = "SOCKS " + rawAddr["socks://".Length..];
+        else if (rawAddr.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            pacProxyDirective = "PROXY " + rawAddr["http://".Length..];
+        else if (rawAddr.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            pacProxyDirective = "HTTPS " + rawAddr["https://".Length..];
+        else
+            pacProxyDirective = "SOCKS5 " + rawAddr;
+
+        var domains = (_settings.ProxyDomains ?? "")
+            .Split(new[] { '\r', '\n', ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => d.Trim().ToLowerInvariant())
+            .Select(d =>
+            {
+                if (d.StartsWith("http://")) d = d[7..];
+                if (d.StartsWith("https://")) d = d[8..];
+                int slash = d.IndexOf('/');
+                if (slash > 0) d = d[..slash];
+                return d.TrimStart('.');
+            })
+            .Where(d => !string.IsNullOrEmpty(d))
+            .Distinct()
+            .ToArray();
+
+        string domainsJson = JsonSerializer.Serialize(domains);
+        string routeMode = _settings.ProxyRoutingMode ?? "all";
+
+        string pacBody = routeMode switch
+        {
+            "exclude" => $$"""
+                function FindProxyForURL(url, host) {
+                    host = host.toLowerCase();
+                    if (host === "localhost" || host === "127.0.0.1") return "DIRECT";
+                    var list = {{domainsJson}};
+                    for (var i = 0; i < list.length; i++) {
+                        if (host === list[i] || shExpMatch(host, "*." + list[i])) return "DIRECT";
+                    }
+                    return "{{pacProxyDirective}}";
+                }
+                """,
+            "include" => $$"""
+                function FindProxyForURL(url, host) {
+                    host = host.toLowerCase();
+                    if (host === "localhost" || host === "127.0.0.1") return "DIRECT";
+                    var list = {{domainsJson}};
+                    for (var i = 0; i < list.length; i++) {
+                        if (host === list[i] || shExpMatch(host, "*." + list[i])) return "{{pacProxyDirective}}";
+                    }
+                    return "DIRECT";
+                }
+                """,
+            _ => $$"""
+                function FindProxyForURL(url, host) {
+                    host = host.toLowerCase();
+                    if (host === "localhost" || host === "127.0.0.1") return "DIRECT";
+                    return "{{pacProxyDirective}}";
+                }
+                """
+        };
+
+        string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(pacBody));
+        return $"--proxy-pac-url=\"data:application/x-ns-proxy-autoconfig;base64,{b64}\" ";
     }
 
     private void InitBlocklist()
@@ -1509,11 +1602,13 @@ public class MainForm : Form
     private async Task InitEngineAsync()
     {
         int procLimit = Math.Clamp(_settings.RendererProcessLimit, 1, 4);
+        string proxyArg = BuildProxyArgument();
         var userData = Path.Combine(_dataDir, "UserData");
         var options = new CoreWebView2EnvironmentOptions
         {
             AreBrowserExtensionsEnabled = true,
             AdditionalBrowserArguments =
+                $"{proxyArg}" +
                 $"--renderer-process-limit={procLimit} " +
                 "--js-flags=\"--max-old-space-size=256\" " +
                 "--disable-background-networking " +
@@ -1701,6 +1796,27 @@ public class MainForm : Form
                     _config.SpeedDial.RemoveAt(delIdx);
                     SaveLinksConfig();
                     RefreshAllNewTabs();
+                }
+                else if (msg.StartsWith("save_proxy:"))
+                {
+                    var payload = JsonSerializer.Deserialize<ProxyPayload>(msg["save_proxy:".Length..]);
+                    if (payload != null)
+                    {
+                        _settings.ProxyMode = payload.ProxyMode;
+                        _settings.ProxyPreset = payload.ProxyPreset;
+                        _settings.ProxyAddress = payload.ProxyAddress.Trim();
+                        _settings.ProxyRoutingMode = payload.ProxyRoutingMode;
+                        _settings.ProxyDomains = payload.ProxyDomains;
+                        SaveSettings();
+
+                        if (payload.Restart)
+                        {
+                            SaveSession();
+                            if (!string.IsNullOrEmpty(Environment.ProcessPath))
+                                Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = true });
+                            Application.Exit();
+                        }
+                    }
                 }
                 else if (msg.StartsWith("set_search:"))
                 {
@@ -2677,6 +2793,26 @@ public class MainForm : Form
         string lim2 = _settings.RendererProcessLimit == 2 ? "selected" : "";
         string lim4 = _settings.RendererProcessLimit == 4 ? "selected" : "";
 
+        string pmDirect = _settings.ProxyMode == "direct" ? "selected" : "";
+        string pmProxy = _settings.ProxyMode == "proxy" ? "selected" : "";
+
+        string ppHapp = _settings.ProxyPreset == "happ" ? "selected" : "";
+        string ppIncy = _settings.ProxyPreset == "incy" ? "selected" : "";
+        string ppCustom = _settings.ProxyPreset == "custom" ? "selected" : "";
+
+        string prAll = _settings.ProxyRoutingMode == "all" ? "selected" : "";
+        string prExclude = _settings.ProxyRoutingMode == "exclude" ? "selected" : "";
+        string prInclude = _settings.ProxyRoutingMode == "include" ? "selected" : "";
+
+        string proxyPanelDisplay = _settings.ProxyMode == "proxy" ? "block" : "none";
+        string domainsBoxDisplay = _settings.ProxyRoutingMode == "all" ? "none" : "block";
+        string domainsLabel = _settings.ProxyRoutingMode == "include"
+            ? "Сайты, которые пойдут ЧЕРЕЗ ВПН (остальные — напрямую):"
+            : "Сайты-исключения, которые пойдут НАПРЯМУЮ (остальные — через ВПН):";
+
+        string safeProxyAddr = WebUtility.HtmlEncode(_settings.ProxyAddress ?? "socks5://127.0.0.1:10808");
+        string safeProxyDomains = WebUtility.HtmlEncode(_settings.ProxyDomains ?? "");
+
         string adChecked = _settings.AdBlockEnabled ? "checked" : "";
         string sesChecked = _settings.RestoreSession ? "checked" : "";
         string bmChecked = _settings.ShowBookmarksBar ? "checked" : "";
@@ -2726,6 +2862,7 @@ public class MainForm : Form
           .row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid #25272f; gap: 16px; }
           .row:first-of-type { border-top: none; padding-top: 0; }
           .row:last-of-type { padding-bottom: 0; }
+          .col { display: flex; flex-direction: column; padding: 10px 0; border-top: 1px solid #25272f; gap: 8px; }
           .title { font-size: 14px; font-weight: 500; color: #eceef2; }
           .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; }
           select, button.btn {
@@ -2733,6 +2870,17 @@ public class MainForm : Form
             border-radius: 999px; padding: 7px 15px; font-size: 13px; cursor: pointer; outline: none;
           }
           select:hover, button.btn:hover { border-color: #6370f5; }
+          input.txt {
+            background: #141519; color: #eceef2; border: 1px solid #343742;
+            border-radius: 999px; padding: 7px 14px; font-size: 13px; outline: none; width: 220px;
+          }
+          input.txt:focus, textarea:focus { border-color: #6370f5; }
+          textarea {
+            width: 100%; min-height: 78px; resize: vertical;
+            background: #141519; color: #eceef2; border: 1px solid #343742;
+            border-radius: 12px; padding: 10px 12px; font-size: 13px; outline: none;
+            font-family: Consolas, 'Segoe UI', monospace;
+          }
           button.primary { background: #6370f5; border-color: #6370f5; color: #fff; font-weight: 500; }
           button.primary:hover { background: #525fe0; }
           .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600; }
@@ -2754,6 +2902,59 @@ public class MainForm : Form
                   <button class="btn primary" onclick="window.chrome.webview.postMessage('check_updates')">Проверить обновления</button>
                   <a href="https://github.com/pupsikozz03-dot/LiteBrowser" style="text-decoration:none;"><button type="button" class="btn">GitHub</button></a>
                 </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>ВПН и прокси (Раздельное туннелирование)</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Режим подключения сайтов</div>
+                  <div class="desc">Напрямую через провайдера или через локальный клиент (Happ, Incy и др.)</div>
+                </div>
+                <select id="proxyMode" onchange="onProxyUiChange()">
+                  <option value="direct" {{pmDirect}}>Напрямую (через провайдера)</option>
+                  <option value="proxy" {{pmProxy}}>Через прокси / ВПН</option>
+                </select>
+              </div>
+
+              <div id="proxyDetails" style="display:{{proxyPanelDisplay}};">
+                <div class="row">
+                  <div>
+                    <div class="title">Клиент / адрес прокси</div>
+                    <div class="desc">Выберите пресет клиента или укажите свой локальный порт</div>
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <select id="proxyPreset" onchange="onPresetChange()">
+                      <option value="happ" {{ppHapp}}>Happ</option>
+                      <option value="incy" {{ppIncy}}>Incy</option>
+                      <option value="custom" {{ppCustom}}>Свой прокси</option>
+                    </select>
+                    <input id="proxyAddress" class="txt" type="text" value="{{safeProxyAddr}}" placeholder="socks5://127.0.0.1:10808">
+                  </div>
+                </div>
+
+                <div class="row">
+                  <div>
+                    <div class="title">Правило для сайтов</div>
+                    <div class="desc">Какие сайты пускать через ВПН, а какие оставлять напрямую</div>
+                  </div>
+                  <select id="proxyRouting" onchange="onProxyUiChange()">
+                    <option value="all" {{prAll}}>Все сайты через ВПН</option>
+                    <option value="exclude" {{prExclude}}>Все, КРОМЕ списка (Исключения)</option>
+                    <option value="include" {{prInclude}}>ТОЛЬКО сайты из списка (Включения)</option>
+                  </select>
+                </div>
+
+                <div id="domainsWrap" class="col" style="display:{{domainsBoxDisplay}};">
+                  <div id="domainsTitle" class="desc" style="color:#cfd3df;">{{domainsLabel}}</div>
+                  <textarea id="proxyDomains" placeholder="youtube.com&#10;discord.com&#10;chatgpt.com">{{safeProxyDomains}}</textarea>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="desc" id="proxyHint">Изменения сети применяются после перезапуска браузера (вкладки сохранятся)</div>
+                <button class="btn primary" onclick="applyProxySettings(true)">Применить и перезапустить</button>
               </div>
             </div>
 
@@ -2873,6 +3074,39 @@ public class MainForm : Form
               </div>
             </div>
           </div>
+
+          <script>
+            function onPresetChange() {
+              const p = document.getElementById('proxyPreset').value;
+              const addr = document.getElementById('proxyAddress');
+              if (p === 'happ') addr.value = 'socks5://127.0.0.1:10808';
+              else if (p === 'incy') addr.value = 'socks5://127.0.0.1:10808';
+              applyProxySettings(false);
+            }
+
+            function onProxyUiChange() {
+              const mode = document.getElementById('proxyMode').value;
+              const route = document.getElementById('proxyRouting').value;
+              document.getElementById('proxyDetails').style.display = mode === 'proxy' ? 'block' : 'none';
+              document.getElementById('domainsWrap').style.display = (mode === 'proxy' && route !== 'all') ? 'block' : 'none';
+              document.getElementById('domainsTitle').textContent = route === 'include'
+                ? 'Сайты, которые пойдут ЧЕРЕЗ ВПН (остальные — напрямую):'
+                : 'Сайты-исключения, которые пойдут НАПРЯМУЮ (остальные — через ВПН):';
+              applyProxySettings(false);
+            }
+
+            function applyProxySettings(restart) {
+              const data = {
+                ProxyMode: document.getElementById('proxyMode').value,
+                ProxyPreset: document.getElementById('proxyPreset').value,
+                ProxyAddress: document.getElementById('proxyAddress').value,
+                ProxyRoutingMode: document.getElementById('proxyRouting').value,
+                ProxyDomains: document.getElementById('proxyDomains').value,
+                Restart: restart
+              };
+              window.chrome.webview.postMessage('save_proxy:' + JSON.stringify(data));
+            }
+          </script>
         </body>
         </html>
         """;

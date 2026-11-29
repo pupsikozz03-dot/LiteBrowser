@@ -471,7 +471,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.10.1";
+    public const string CurrentVersion = "1.10.2";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -487,6 +487,21 @@ public class MainForm : Form
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -549,7 +564,7 @@ public class MainForm : Form
     private readonly RoundedButton _permAllowBtn;
     private readonly RoundedButton _permDenyBtn;
     private Action<bool>? _pendingPermissionCallback;
-    private readonly HashSet<IntPtr> _styledPopupWindows = new();
+    private readonly Dictionary<IntPtr, Size> _styledPopupSizes = new();
 
     private readonly List<TabItem> _tabs = new();
     private readonly Stack<string> _closedTabs = new();
@@ -1147,7 +1162,7 @@ public class MainForm : Form
 
             EnumWindows((hwnd, _) =>
             {
-                if (!IsWindowVisible(hwnd) || _styledPopupWindows.Contains(hwnd))
+                if (!IsWindowVisible(hwnd))
                     return true;
 
                 GetWindowThreadProcessId(hwnd, out uint pid);
@@ -1158,11 +1173,29 @@ public class MainForm : Form
                 GetClassName(hwnd, cls, cls.Capacity);
                 if (cls.ToString() == "Chrome_WidgetWin_1")
                 {
-                    int round = 2; // DWMWCP_ROUND
-                    int borderCol = 0x00F57063; // #6370F5 в формате BGR
-                    DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
-                    DwmSetWindowAttribute(hwnd, 34, ref borderCol, sizeof(int));
-                    _styledPopupWindows.Add(hwnd);
+                    const int GWL_EXSTYLE = -20;
+                    const int WS_EX_LAYERED = 0x00080000;
+                    int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+
+                    // Прозрачные окна с тенью (плавающая панель) не обводим рамкой DWM
+                    if ((exStyle & WS_EX_LAYERED) != 0)
+                        return true;
+
+                    if (GetWindowRect(hwnd, out RECT rc))
+                    {
+                        int w = rc.Right - rc.Left;
+                        int h = rc.Bottom - rc.Top;
+                        var sz = new Size(w, h);
+                        if (w > 120 && h > 80 && (!_styledPopupSizes.TryGetValue(hwnd, out var prev) || prev != sz))
+                        {
+                            IntPtr rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 24, 24);
+                            if (rgn != IntPtr.Zero)
+                            {
+                                SetWindowRgn(hwnd, rgn, true);
+                                _styledPopupSizes[hwnd] = sz;
+                            }
+                        }
+                    }
                 }
                 return true;
             }, IntPtr.Zero);
@@ -2099,11 +2132,28 @@ public class MainForm : Form
             };
             _downloads.Add(entry);
 
+            void SyncDownloadState()
+            {
+                entry.State = op.State;
+                entry.BytesReceived = (long)op.BytesReceived;
+                entry.TotalBytes = (long)(op.TotalBytesToReceive ?? 0);
+                if (op.State == CoreWebView2DownloadState.Interrupted)
+                    entry.InterruptReason = op.InterruptReason.ToString();
+                UpdateDownloadsButtonIndicator();
+                if (_downloadsFlyout.Visible) RebuildDownloadsList();
+            }
+
             DateTime lastUiTick = DateTime.MinValue;
             op.BytesReceivedChanged += (_, _) =>
             {
+                if (InvokeRequired) { BeginInvoke(SyncDownloadState); return; }
                 entry.BytesReceived = (long)op.BytesReceived;
                 entry.TotalBytes = (long)(op.TotalBytesToReceive ?? 0);
+                if (op.State != CoreWebView2DownloadState.InProgress)
+                {
+                    SyncDownloadState();
+                    return;
+                }
                 if (_downloadsFlyout.Visible && (DateTime.Now - lastUiTick).TotalMilliseconds >= 150)
                 {
                     lastUiTick = DateTime.Now;
@@ -2113,16 +2163,11 @@ public class MainForm : Form
 
             op.StateChanged += (_, _) =>
             {
-                entry.State = op.State;
-                entry.BytesReceived = (long)op.BytesReceived;
-                if (op.State == CoreWebView2DownloadState.Interrupted)
-                    entry.InterruptReason = op.InterruptReason.ToString();
-                UpdateDownloadsButtonIndicator();
-                if (_downloadsFlyout.Visible) RebuildDownloadsList();
+                if (InvokeRequired) { BeginInvoke(SyncDownloadState); return; }
+                SyncDownloadState();
             };
 
-            UpdateDownloadsButtonIndicator();
-            RebuildDownloadsList();
+            SyncDownloadState();
             PositionDownloadsFlyout();
             _downloadsFlyout.Visible = true;
             _downloadsFlyout.BringToFront();
@@ -2849,6 +2894,25 @@ public class MainForm : Form
     private async Task OnMaintenanceTickAsync()
     {
         StyleWebViewPopupWindows();
+
+        bool dlChanged = false;
+        foreach (var d in _downloads)
+        {
+            if (d.State == CoreWebView2DownloadState.InProgress && d.Operation != null &&
+                d.Operation.State != CoreWebView2DownloadState.InProgress)
+            {
+                d.State = d.Operation.State;
+                d.BytesReceived = (long)d.Operation.BytesReceived;
+                if (d.State == CoreWebView2DownloadState.Interrupted)
+                    d.InterruptReason = d.Operation.InterruptReason.ToString();
+                dlChanged = true;
+            }
+        }
+        if (dlChanged)
+        {
+            UpdateDownloadsButtonIndicator();
+            if (_downloadsFlyout.Visible) RebuildDownloadsList();
+        }
 
         int timeout = _settings.SuspendTimeoutSeconds;
         foreach (var tab in _tabs)

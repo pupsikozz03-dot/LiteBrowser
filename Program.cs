@@ -39,6 +39,14 @@ public class BrowserLinksConfig
     public List<LinkEntry> SpeedDial { get; set; } = new();
 }
 
+public class BrowserSettings
+{
+    public string SearchEngine { get; set; } = "duckduckgo";
+    public int SuspendTimeoutSeconds { get; set; } = 20;
+    public int RendererProcessLimit { get; set; } = 2;
+    public bool ShowBookmarksBar { get; set; } = true;
+}
+
 public class DownloadEntry
 {
     public string FileName { get; set; } = "";
@@ -64,7 +72,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.4";
+    public const string CurrentVersion = "1.5";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -109,6 +117,7 @@ public class MainForm : Form
     private readonly Panel _bookmarkBar;
     private readonly TextBox _urlBox;
     private readonly Button _updateBtn;
+    private readonly Button _settingsBtn;
     private readonly Button _downloadsBtn;
     private readonly Label _ramLabel;
     private readonly Panel _contentPanel;
@@ -120,8 +129,10 @@ public class MainForm : Form
 
     private readonly List<TabItem> _tabs = new();
     private BrowserLinksConfig _config = new();
+    private BrowserSettings _settings = new();
     private readonly string _dataDir;
     private readonly string _configPath;
+    private readonly string _settingsPath;
 
     private TabItem? _activeTab;
     private TabItem? _splitTab;
@@ -173,6 +184,8 @@ public class MainForm : Form
 
         _dataDir = ResolveDataDirectory();
         _configPath = Path.Combine(_dataDir, "links.json");
+        _settingsPath = Path.Combine(_dataDir, "settings.json");
+        LoadSettings();
         LoadLinksConfig();
 
         _tabStrip = new Panel
@@ -250,7 +263,14 @@ public class MainForm : Form
             if (_activeTab?.WebView.CoreWebView2 != null && _activeTab.WebView.CoreWebView2.CanGoForward)
                 _activeTab.WebView.CoreWebView2.GoForward();
         });
-        var reloadBtn = CreateNavButton("↻", () => _activeTab?.WebView.Reload());
+        var reloadBtn = CreateNavButton("↻", () =>
+        {
+            if (_activeTab == null) return;
+            if (_activeTab.Url == "about:newtab" || _activeTab.Url == "about:settings")
+                NavigateTo(_activeTab, _activeTab.Url);
+            else
+                _activeTab.WebView.Reload();
+        });
         var homeBtn = CreateNavButton("⌂", () =>
         {
             if (_activeTab != null) NavigateTo(_activeTab, "about:newtab");
@@ -271,6 +291,21 @@ public class MainForm : Form
         _updateBtn.FlatAppearance.BorderSize = 0;
         _updateBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(56, 148, 98);
         _updateBtn.Click += async (_, _) => await PromptAndInstallUpdateAsync();
+
+        _settingsBtn = new Button
+        {
+            Text = "⚙",
+            Dock = DockStyle.Right,
+            Width = 34,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = BgToolbar,
+            ForeColor = TextPrimary,
+            Font = new Font("Segoe UI", 10.5f),
+            Cursor = Cursors.Hand
+        };
+        _settingsBtn.FlatAppearance.BorderSize = 0;
+        _settingsBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
+        _settingsBtn.Click += async (_, _) => await OpenSettingsTabAsync();
 
         _downloadsBtn = new Button
         {
@@ -337,6 +372,7 @@ public class MainForm : Form
         navBar.Controls.Add(CreateSpacerRight(6));
         navBar.Controls.Add(_updateBtn);
         navBar.Controls.Add(CreateSpacerRight(4));
+        navBar.Controls.Add(_settingsBtn);
         navBar.Controls.Add(_downloadsBtn);
         navBar.Controls.Add(_ramLabel);
 
@@ -345,7 +381,8 @@ public class MainForm : Form
             Dock = DockStyle.Top,
             Height = 30,
             BackColor = BgToolbar,
-            Padding = new Padding(8, 2, 8, 3)
+            Padding = new Padding(8, 2, 8, 3),
+            Visible = _settings.ShowBookmarksBar
         };
         _bookmarkBar.Paint += (_, e) =>
         {
@@ -480,7 +517,19 @@ public class MainForm : Form
         Load += async (_, _) => await InitEngineAsync();
     }
 
-    private async Task CheckForUpdatesAsync()
+    private async Task OpenSettingsTabAsync()
+    {
+        var existing = _tabs.FirstOrDefault(t => t.Url == "about:settings");
+        if (existing != null)
+        {
+            SwitchTab(existing);
+            existing.WebView.NavigateToString(GetSettingsHtml());
+            return;
+        }
+        await AddTabAsync("about:settings");
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual = false)
     {
         try
         {
@@ -521,9 +570,20 @@ public class MainForm : Form
                 _updateBtn.Text = $"⬆ Обновить Lite ({tag})";
                 _updateBtn.Width = 158;
                 _updateBtn.Visible = true;
+
+                if (manual)
+                    await PromptAndInstallUpdateAsync();
+            }
+            else if (manual)
+            {
+                MessageBox.Show(this, $"У вас установлена актуальная версия LiteBrowser v{CurrentVersion}.", "Обновления", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            if (manual)
+                MessageBox.Show(this, $"Не удалось проверить обновления:\n{ex.Message}", "Ошибка сети", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task PromptAndInstallUpdateAsync()
@@ -770,6 +830,34 @@ public class MainForm : Form
         return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} ГБ";
     }
 
+    private void LoadSettings()
+    {
+        try
+        {
+            if (File.Exists(_settingsPath))
+            {
+                var loaded = JsonSerializer.Deserialize<BrowserSettings>(File.ReadAllText(_settingsPath));
+                if (loaded != null)
+                {
+                    _settings = loaded;
+                    return;
+                }
+            }
+        }
+        catch { }
+        SaveSettings();
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_settingsPath, json);
+        }
+        catch { }
+    }
+
     private void LoadLinksConfig()
     {
         try
@@ -883,6 +971,11 @@ public class MainForm : Form
             ToggleDownloadsFlyout();
             return true;
         }
+        if (keyData == (Keys.Control | Keys.Oemcomma))
+        {
+            _ = OpenSettingsTabAsync();
+            return true;
+        }
         if (keyData == (Keys.Control | Keys.R) || keyData == Keys.F5)
         {
             _activeTab?.WebView.Reload();
@@ -904,12 +997,13 @@ public class MainForm : Form
 
     private async Task InitEngineAsync()
     {
+        int procLimit = Math.Clamp(_settings.RendererProcessLimit, 1, 4);
         var userData = Path.Combine(_dataDir, "UserData");
         var options = new CoreWebView2EnvironmentOptions
         {
             AreBrowserExtensionsEnabled = true,
             AdditionalBrowserArguments =
-                "--renderer-process-limit=2 " +
+                $"--renderer-process-limit={procLimit} " +
                 "--js-flags=\"--max-old-space-size=256\" " +
                 "--disable-background-networking " +
                 "--disable-component-update " +
@@ -1003,7 +1097,7 @@ public class MainForm : Form
             }
         }
 
-        wv.CoreWebView2.WebMessageReceived += (_, e) =>
+        wv.CoreWebView2.WebMessageReceived += async (_, e) =>
         {
             try
             {
@@ -1035,13 +1129,65 @@ public class MainForm : Form
                     SaveLinksConfig();
                     RefreshAllNewTabs();
                 }
+                else if (msg.StartsWith("set_search:"))
+                {
+                    _settings.SearchEngine = msg["set_search:".Length..];
+                    SaveSettings();
+                    RefreshAllNewTabs();
+                }
+                else if (msg.StartsWith("set_suspend:") && int.TryParse(msg["set_suspend:".Length..], out int sec))
+                {
+                    _settings.SuspendTimeoutSeconds = sec;
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_proclimit:") && int.TryParse(msg["set_proclimit:".Length..], out int lim))
+                {
+                    _settings.RendererProcessLimit = Math.Clamp(lim, 1, 4);
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_bookmarks:"))
+                {
+                    _settings.ShowBookmarksBar = msg["set_bookmarks:".Length..] == "1";
+                    _bookmarkBar.Visible = _settings.ShowBookmarksBar;
+                    SaveSettings();
+                }
+                else if (msg == "check_updates")
+                {
+                    await CheckForUpdatesAsync(manual: true);
+                }
+                else if (msg == "freeze_now")
+                {
+                    await ForceSuspendBackgroundTabsAsync();
+                    MessageBox.Show(this, "Фоновые вкладки заморожены.", "Оптимизация ОЗУ", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else if (msg == "clear_cache")
+                {
+                    if (wv.CoreWebView2 != null)
+                    {
+                        await wv.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                        MessageBox.Show(this, "Кэш браузера успешно очищен (авторизации сохранены).", "Очистка данных", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+                else if (msg == "open_ext_folder")
+                {
+                    string extDir = Path.Combine(_dataDir, "extensions");
+                    Directory.CreateDirectory(extDir);
+                    Process.Start("explorer.exe", extDir);
+                }
+                else if (msg == "open_data_folder")
+                {
+                    Process.Start("explorer.exe", _dataDir);
+                }
             }
             catch { }
         };
 
         wv.CoreWebView2.DocumentTitleChanged += (_, _) =>
         {
-            tab.Title = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
+            if (tab.Url == "about:settings")
+                tab.Title = "Настройки";
+            else
+                tab.Title = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
             header.Invalidate();
         };
 
@@ -1050,6 +1196,7 @@ public class MainForm : Form
 
         wv.CoreWebView2.FaviconChanged += async (_, _) =>
         {
+            if (tab.Url == "about:settings" || tab.Url == "about:newtab") return;
             try
             {
                 using var stream = await wv.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
@@ -1084,13 +1231,20 @@ public class MainForm : Form
 
         if (isInternal)
         {
-            tab.Url = "about:newtab";
-            tab.Title = "Новая вкладка";
+            if (tab.Url != "about:settings")
+            {
+                tab.Url = "about:newtab";
+                tab.Title = "Новая вкладка";
+            }
+            else
+            {
+                tab.Title = "Настройки";
+            }
             tab.Favicon?.Dispose();
             tab.Favicon = null;
             tab.Header.Invalidate();
             if (_activeTab == tab)
-                _urlBox.Text = "";
+                _urlBox.Text = tab.Url == "about:settings" ? "about:settings" : "";
         }
         else
         {
@@ -1253,7 +1407,7 @@ public class MainForm : Form
         menu.Items.Add(splitItem);
 
         var bookmarkItem = new ToolStripMenuItem("☆  Добавить вкладку в закладки");
-        bookmarkItem.Enabled = tab.Url != "about:newtab";
+        bookmarkItem.Enabled = tab.Url != "about:newtab" && tab.Url != "about:settings";
         bookmarkItem.Click += (_, _) =>
         {
             if (!_config.Bookmarks.Any(b => b.Url == tab.Url))
@@ -1417,8 +1571,8 @@ public class MainForm : Form
         addBmBtn.FlatAppearance.MouseOverBackColor = BgTabHover;
         addBmBtn.Click += (_, _) =>
         {
-            string defaultUrl = (_activeTab != null && _activeTab.Url != "about:newtab") ? _activeTab.Url : "https://";
-            string defaultTitle = (_activeTab != null && _activeTab.Url != "about:newtab") ? _activeTab.Title : "";
+            string defaultUrl = (_activeTab != null && _activeTab.Url != "about:newtab" && _activeTab.Url != "about:settings") ? _activeTab.Url : "https://";
+            string defaultTitle = (_activeTab != null && _activeTab.Url != "about:newtab" && _activeTab.Url != "about:settings") ? _activeTab.Title : "";
             var created = PromptLinkDialog("Добавить закладку", defaultTitle, defaultUrl);
             if (created != null)
             {
@@ -1500,7 +1654,7 @@ public class MainForm : Form
         return null;
     }
 
-    private async Task OnMaintenanceTickAsync()
+    private async Task ForceSuspendBackgroundTabsAsync()
     {
         foreach (var tab in _tabs)
         {
@@ -1508,8 +1662,30 @@ public class MainForm : Form
                 continue;
 
             tab.WebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+            if (!tab.KeepAlive && !tab.IsSuspended)
+            {
+                tab.WebView.Visible = false;
+                if (await tab.WebView.CoreWebView2.TrySuspendAsync())
+                {
+                    tab.IsSuspended = true;
+                    tab.Header.Invalidate();
+                }
+            }
+        }
+        UpdateRamCounter();
+    }
 
-            if (!tab.KeepAlive && !tab.IsSuspended && (DateTime.Now - tab.LastActive).TotalSeconds > 20)
+    private async Task OnMaintenanceTickAsync()
+    {
+        int timeout = _settings.SuspendTimeoutSeconds;
+        foreach (var tab in _tabs)
+        {
+            if (tab == _activeTab || tab == _splitTab || tab.WebView.CoreWebView2 == null)
+                continue;
+
+            tab.WebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+
+            if (timeout > 0 && !tab.KeepAlive && !tab.IsSuspended && (DateTime.Now - tab.LastActive).TotalSeconds > timeout)
             {
                 tab.WebView.Visible = false;
                 if (await tab.WebView.CoreWebView2.TrySuspendAsync())
@@ -1558,9 +1734,30 @@ public class MainForm : Form
         catch { }
     }
 
+    private string GetSearchUrlPrefix() => _settings.SearchEngine switch
+    {
+        "google" => "https://www.google.com/search?q=",
+        "yandex" => "https://ya.ru/search/?text=",
+        "bing" => "https://www.bing.com/search?q=",
+        _ => "https://duckduckgo.com/?q="
+    };
+
     private void NavigateTo(TabItem tab, string input)
     {
         input = input.Trim();
+        if (input.Equals("about:settings", StringComparison.OrdinalIgnoreCase))
+        {
+            tab.Url = "about:settings";
+            tab.Title = "Настройки";
+            tab.Favicon?.Dispose();
+            tab.Favicon = null;
+            tab.Header.Invalidate();
+            if (_activeTab == tab)
+                _urlBox.Text = "about:settings";
+            tab.WebView.NavigateToString(GetSettingsHtml());
+            return;
+        }
+
         if (string.IsNullOrEmpty(input) || input.Equals("about:newtab", StringComparison.OrdinalIgnoreCase))
         {
             tab.Url = "about:newtab";
@@ -1579,7 +1776,7 @@ public class MainForm : Form
         {
             input = input.Contains('.') && !input.Contains(' ')
                 ? "https://" + input
-                : "https://duckduckgo.com/?q=" + Uri.EscapeDataString(input);
+                : GetSearchUrlPrefix() + Uri.EscapeDataString(input);
         }
 
         tab.Url = input;
@@ -1594,6 +1791,7 @@ public class MainForm : Form
 
     private string GetNewTabHtml()
     {
+        string searchPrefix = GetSearchUrlPrefix();
         var tilesHtml = new StringBuilder();
         for (int i = 0; i < _config.SpeedDial.Count; i++)
         {
@@ -1663,7 +1861,7 @@ public class MainForm : Form
         </head>
         <body>
           <h1>LiteBrowser</h1>
-          <form onsubmit="event.preventDefault(); const q = document.getElementById('q').value.trim(); if(q) location.href = q.includes('.') && !q.includes(' ') ? (q.startsWith('http') ? q : 'https://' + q) : 'https://duckduckgo.com/?q=' + encodeURIComponent(q);">
+          <form onsubmit="event.preventDefault(); const q = document.getElementById('q').value.trim(); if(q) location.href = q.includes('.') && !q.includes(' ') ? (q.startsWith('http') ? q : 'https://' + q) : '{{searchPrefix}}' + encodeURIComponent(q);">
             <input id="q" type="text" placeholder="Поиск или ввод адреса..." autofocus>
           </form>
           <div class="grid">
@@ -1671,6 +1869,174 @@ public class MainForm : Form
             <button type="button" class="add-tile" title="Добавить сайт" onclick="window.chrome.webview.postMessage('add_tile')">+</button>
           </div>
           <div class="ver">v{{CurrentVersion}}</div>
+        </body>
+        </html>
+        """;
+    }
+
+    private string GetSettingsHtml()
+    {
+        string selDdg = _settings.SearchEngine == "duckduckgo" ? "selected" : "";
+        string selGoogle = _settings.SearchEngine == "google" ? "selected" : "";
+        string selYandex = _settings.SearchEngine == "yandex" ? "selected" : "";
+        string selBing = _settings.SearchEngine == "bing" ? "selected" : "";
+
+        string sus10 = _settings.SuspendTimeoutSeconds == 10 ? "selected" : "";
+        string sus20 = _settings.SuspendTimeoutSeconds == 20 ? "selected" : "";
+        string sus60 = _settings.SuspendTimeoutSeconds == 60 ? "selected" : "";
+        string sus0 = _settings.SuspendTimeoutSeconds == 0 ? "selected" : "";
+
+        string lim1 = _settings.RendererProcessLimit == 1 ? "selected" : "";
+        string lim2 = _settings.RendererProcessLimit == 2 ? "selected" : "";
+        string lim4 = _settings.RendererProcessLimit == 4 ? "selected" : "";
+
+        string bmChecked = _settings.ShowBookmarksBar ? "checked" : "";
+        string safeDataDir = WebUtility.HtmlEncode(_dataDir);
+
+        return $$"""
+        <!DOCTYPE html>
+        <html lang="ru">
+        <head>
+        <meta charset="utf-8">
+        <title>Настройки — LiteBrowser</title>
+        <style>
+          * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+          body {
+            margin: 0; padding: 36px 20px; background: #121316; color: #eceef2;
+            display: flex; justify-content: center;
+          }
+          .wrap { width: 100%; max-width: 680px; }
+          h1 { font-size: 22px; font-weight: 600; margin: 0 0 22px 0; }
+          .card {
+            background: #1b1c20; border: 1px solid #2b2d35; border-radius: 12px;
+            padding: 18px 20px; margin-bottom: 16px;
+          }
+          .card h2 {
+            font-size: 14px; font-weight: 600; color: #9aa0b0;
+            text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 14px 0;
+          }
+          .row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px 0; border-top: 1px solid #25272f; gap: 16px;
+          }
+          .row:first-of-type { border-top: none; padding-top: 0; }
+          .row:last-of-type { padding-bottom: 0; }
+          .title { font-size: 14px; font-weight: 500; color: #eceef2; }
+          .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; }
+          select, button.btn {
+            background: #272932; color: #eceef2; border: 1px solid #383b47;
+            border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; outline: none;
+          }
+          select:hover, button.btn:hover { border-color: #6370f5; }
+          button.primary { background: #6370f5; border-color: #6370f5; color: #fff; font-weight: 500; }
+          button.primary:hover { background: #525fe0; }
+          .badge {
+            display: inline-block; padding: 3px 9px; border-radius: 6px;
+            background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600;
+          }
+          input[type="checkbox"] { width: 18px; height: 18px; accent-color: #6370f5; cursor: pointer; }
+        </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <h1>Настройки LiteBrowser</h1>
+
+            <div class="card">
+              <h2>О браузере и обновления</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Текущая версия: <span class="badge">v{{CurrentVersion}}</span></div>
+                  <div class="desc">Движок: Microsoft Edge WebView2 (.NET 8)</div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn primary" onclick="window.chrome.webview.postMessage('check_updates')">Проверить обновления</button>
+                  <a href="https://github.com/pupsikozz03-dot/LiteBrowser" style="text-decoration:none;"><button type="button" class="btn">GitHub</button></a>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Оптимизация и оперативная память</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Автозаморозка фоновых вкладок</div>
+                  <div class="desc">Выгружает неактивные вкладки из ОЗУ (закреплённые вкладки не трогает)</div>
+                </div>
+                <select onchange="window.chrome.webview.postMessage('set_suspend:' + this.value)">
+                  <option value="10" {{sus10}}>Через 10 сек</option>
+                  <option value="20" {{sus20}}>Через 20 сек (рекомендуется)</option>
+                  <option value="60" {{sus60}}>Через 60 сек</option>
+                  <option value="0" {{sus0}}>Отключить</option>
+                </select>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Лимит процессов рендерера</div>
+                  <div class="desc">Меньше процессов = ниже расход ОЗУ (применится после перезапуска)</div>
+                </div>
+                <select onchange="window.chrome.webview.postMessage('set_proclimit:' + this.value)">
+                  <option value="1" {{lim1}}>1 процесс (макс. экономия)</option>
+                  <option value="2" {{lim2}}>2 процесса (баланс)</option>
+                  <option value="4" {{lim4}}>4 процесса</option>
+                </select>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Ручная очистка памяти</div>
+                  <div class="desc">Принудительно перевести все фоновые вкладки в спящий режим</div>
+                </div>
+                <button class="btn" onclick="window.chrome.webview.postMessage('freeze_now')">Заморозить сейчас</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Поиск и интерфейс</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Поисковая система</div>
+                  <div class="desc">Используется в адресной строке и на стартовой странице</div>
+                </div>
+                <select onchange="window.chrome.webview.postMessage('set_search:' + this.value)">
+                  <option value="duckduckgo" {{selDdg}}>DuckDuckGo</option>
+                  <option value="google" {{selGoogle}}>Google</option>
+                  <option value="yandex" {{selYandex}}>Яндекс</option>
+                  <option value="bing" {{selBing}}>Bing</option>
+                </select>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Показывать панель закладок</div>
+                  <div class="desc">Отображает быстрые ссылки под адресной строкой</div>
+                </div>
+                <input type="checkbox" {{bmChecked}} onchange="window.chrome.webview.postMessage('set_bookmarks:' + (this.checked ? '1' : '0'))">
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>Расширения и данные профиля</h2>
+              <div class="row">
+                <div>
+                  <div class="title">Папка распакованных расширений</div>
+                  <div class="desc">Поместите папку с manifest.json внутрь extensions/</div>
+                </div>
+                <button class="btn" onclick="window.chrome.webview.postMessage('open_ext_folder')">Открыть extensions</button>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Директория профиля и настроек</div>
+                  <div class="desc">{{safeDataDir}}</div>
+                </div>
+                <button class="btn" onclick="window.chrome.webview.postMessage('open_data_folder')">Открыть папку</button>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Очистить дисковый кэш</div>
+                  <div class="desc">Освобождает место на диске без выхода из аккаунтов</div>
+                </div>
+                <button class="btn" onclick="window.chrome.webview.postMessage('clear_cache')">Очистить кэш</button>
+              </div>
+            </div>
+          </div>
         </body>
         </html>
         """;

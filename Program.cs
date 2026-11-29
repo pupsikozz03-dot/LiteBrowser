@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -63,6 +64,9 @@ public class TabItem
 
 public class MainForm : Form
 {
+    public const string CurrentVersion = "1.3";
+    private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
@@ -104,6 +108,7 @@ public class MainForm : Form
     private readonly Button _addTabBtn;
     private readonly Panel _bookmarkBar;
     private readonly TextBox _urlBox;
+    private readonly Button _updateBtn;
     private readonly Button _downloadsBtn;
     private readonly Label _ramLabel;
     private readonly Panel _contentPanel;
@@ -122,6 +127,13 @@ public class MainForm : Form
     private TabItem? _splitTab;
     private CoreWebView2Environment? _sharedEnv;
     private readonly System.Windows.Forms.Timer _gcTimer;
+
+    private string? _latestVersionTag;
+    private string? _latestNotes;
+    private string? _latestAssetUrl;
+    private string? _latestAssetName;
+    private string? _latestReleasePageUrl;
+    private bool _isUpdating;
 
     public static readonly Color BgWindow = Color.FromArgb(18, 19, 22);
     public static readonly Color BgToolbar = Color.FromArgb(27, 28, 32);
@@ -244,6 +256,22 @@ public class MainForm : Form
             if (_activeTab != null) NavigateTo(_activeTab, "about:newtab");
         });
 
+        _updateBtn = new Button
+        {
+            Text = "⬆ Обновить Lite",
+            Dock = DockStyle.Right,
+            Width = 128,
+            Visible = false,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(46, 125, 82),
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI Semibold", 8.5f),
+            Cursor = Cursors.Hand
+        };
+        _updateBtn.FlatAppearance.BorderSize = 0;
+        _updateBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(56, 148, 98);
+        _updateBtn.Click += async (_, _) => await PromptAndInstallUpdateAsync();
+
         _downloadsBtn = new Button
         {
             Text = "↓",
@@ -262,7 +290,7 @@ public class MainForm : Form
         _ramLabel = new Label
         {
             Dock = DockStyle.Right,
-            Width = 100,
+            Width = 96,
             TextAlign = ContentAlignment.MiddleRight,
             ForeColor = Color.FromArgb(110, 215, 145),
             Font = new Font("Segoe UI Semibold", 8.5f),
@@ -307,6 +335,8 @@ public class MainForm : Form
         navBar.Controls.Add(fwdBtn);
         navBar.Controls.Add(backBtn);
         navBar.Controls.Add(CreateSpacerRight(6));
+        navBar.Controls.Add(_updateBtn);
+        navBar.Controls.Add(CreateSpacerRight(4));
         navBar.Controls.Add(_downloadsBtn);
         navBar.Controls.Add(_ramLabel);
 
@@ -448,6 +478,129 @@ public class MainForm : Form
         _gcTimer.Start();
 
         Load += async (_, _) => await InitEngineAsync();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("LiteBrowser-Updater/1.0");
+
+            string json = await http.GetStringAsync(GitHubLatestReleaseApi);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            string tag = root.GetProperty("tag_name").GetString() ?? "";
+            string cleanRemote = tag.TrimStart('v', 'V');
+            string cleanLocal = CurrentVersion.TrimStart('v', 'V');
+
+            if (Version.TryParse(cleanRemote, out var remoteVer) &&
+                Version.TryParse(cleanLocal, out var localVer) &&
+                remoteVer > localVer)
+            {
+                _latestVersionTag = tag;
+                _latestNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() : "";
+                _latestReleasePageUrl = root.TryGetProperty("html_url", out var htmlProp) ? htmlProp.GetString() : "https://github.com/pupsikozz03-dot/LiteBrowser/releases";
+
+                if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assetsProp.EnumerateArray())
+                    {
+                        string name = asset.GetProperty("name").GetString() ?? "";
+                        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _latestAssetName = name;
+                            _latestAssetUrl = asset.GetProperty("browser_download_url").GetString();
+                            if (name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
+                                break;
+                        }
+                    }
+                }
+
+                _updateBtn.Text = $"⬆ Обновить Lite ({tag})";
+                _updateBtn.Width = 158;
+                _updateBtn.Visible = true;
+            }
+        }
+        catch { }
+    }
+
+    private async Task PromptAndInstallUpdateAsync()
+    {
+        if (_isUpdating) return;
+
+        if (string.IsNullOrEmpty(_latestAssetUrl))
+        {
+            if (!string.IsNullOrEmpty(_latestReleasePageUrl))
+                await AddTabAsync(_latestReleasePageUrl);
+            return;
+        }
+
+        string notesPreview = string.IsNullOrWhiteSpace(_latestNotes)
+            ? "Доступна новая версия браузера."
+            : _latestNotes.Trim();
+
+        var res = MessageBox.Show(
+            this,
+            $"Доступна новая версия LiteBrowser {_latestVersionTag} (установлена v{CurrentVersion}).\n\nЧто нового:\n{notesPreview}\n\nСкачать и установить автоматически?",
+            "Обновление LiteBrowser",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information
+        );
+
+        if (res != DialogResult.Yes) return;
+
+        _isUpdating = true;
+        _updateBtn.Enabled = false;
+        _updateBtn.Text = "Загрузка...";
+
+        try
+        {
+            string fileName = string.IsNullOrEmpty(_latestAssetName) ? $"LiteBrowser-Setup-{_latestVersionTag}.exe" : _latestAssetName;
+            string tempFile = Path.Combine(Path.GetTempPath(), fileName);
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("LiteBrowser-Updater/1.0");
+
+            using var response = await http.GetAsync(_latestAssetUrl, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+
+            long total = response.Content.Headers.ContentLength ?? -1;
+            await using var contentStream = await response.Content.ReadAsStreamAsync();
+            await using var fileStream = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
+
+            var buffer = new byte[8192];
+            long readTotal = 0;
+            int read;
+            while ((read = await contentStream.ReadAsync(buffer)) > 0)
+            {
+                await fileStream.WriteAsync(buffer.AsMemory(0, read));
+                readTotal += read;
+                if (total > 0)
+                {
+                    int pct = (int)(readTotal * 100 / total);
+                    _updateBtn.Text = $"Скачивание {pct}%";
+                }
+            }
+            await fileStream.FlushAsync();
+            fileStream.Close();
+
+            var psi = new ProcessStartInfo(tempFile)
+            {
+                UseShellExecute = true,
+                Arguments = fileName.Contains("Setup", StringComparison.OrdinalIgnoreCase) ? "/SILENT" : ""
+            };
+            Process.Start(psi);
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Не удалось скачать обновление:\n{ex.Message}", "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _updateBtn.Text = $"⬆ Обновить Lite ({_latestVersionTag})";
+            _updateBtn.Enabled = true;
+            _isUpdating = false;
+        }
     }
 
     private void ToggleDownloadsFlyout()
@@ -768,6 +921,7 @@ public class MainForm : Form
 
         await AddTabAsync("about:newtab");
         UpdateRamCounter();
+        _ = CheckForUpdatesAsync();
     }
 
     private async Task AddTabAsync(string url, bool keepAlive = false)
@@ -1504,6 +1658,7 @@ public class MainForm : Form
             cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: center;
           }
           .add-tile:hover { border-color: #6370f5; color: #fff; background: #1f2128; }
+          .ver { position: fixed; bottom: 12px; right: 16px; font-size: 12px; color: #4e5363; }
         </style>
         </head>
         <body>
@@ -1515,6 +1670,7 @@ public class MainForm : Form
             {{tilesHtml}}
             <button type="button" class="add-tile" title="Добавить сайт" onclick="window.chrome.webview.postMessage('add_tile')">+</button>
           </div>
+          <div class="ver">v{{CurrentVersion}}</div>
         </body>
         </html>
         """;

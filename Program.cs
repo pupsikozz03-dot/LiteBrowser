@@ -394,7 +394,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.9";
+    public const string CurrentVersion = "1.9.1";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     [DllImport("dwmapi.dll")]
@@ -2867,7 +2867,7 @@ public class MainForm : Form
           .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; }
           select, button.btn {
             background: #272932; color: #eceef2; border: 1px solid #383b47;
-            border-radius: 999px; padding: 7px 15px; font-size: 13px; cursor: pointer; outline: none;
+            border-radius: 999px; padding: 7px 16px; font-size: 13px; cursor: pointer; outline: none; white-space: nowrap; flex-shrink: 0;
           }
           select:hover, button.btn:hover { border-color: #6370f5; }
           input.txt {

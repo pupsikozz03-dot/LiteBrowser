@@ -1,11 +1,37 @@
 ﻿param(
-    [Parameter(Mandatory=$true)][string]$Version,
+    [string]$Version = "",
     [Parameter(Mandatory=$true)][string]$Title,
     [Parameter(Mandatory=$true)][string[]]$Changes,
     [string]$Summary = ""
 )
 
 Stop-Process -Name LiteBrowser -Force -ErrorAction SilentlyContinue
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    git fetch --tags --quiet 2>$null
+    $allTags = @()
+    $ghTags = gh release list --limit 30 --json tagName --jq '.[].tagName' 2>$null
+    if ($ghTags) { $allTags += $ghTags }
+    $gitTags = git tag 2>$null
+    if ($gitTags) { $allTags += $gitTags }
+
+    $maxMajor = 1
+    $maxMinor = 0
+    foreach ($t in ($allTags | Select-Object -Unique)) {
+        if ($t -match '^v?(\d+)\.(\d+)$') {
+            $maj = [int]$Matches[1]
+            $min = [int]$Matches[2]
+            if ($maj -gt $maxMajor -or ($maj -eq $maxMajor -and $min -gt $maxMinor)) {
+                $maxMajor = $maj
+                $maxMinor = $min
+            }
+        }
+    }
+
+    $nextMinor = $maxMinor + 1
+    $Version = "v$maxMajor.$nextMinor"
+    Write-Host "Последняя версия: v$maxMajor.$maxMinor -> следующая: $Version" -ForegroundColor Cyan
+}
 
 $verNum = $Version.TrimStart('v', 'V')
 

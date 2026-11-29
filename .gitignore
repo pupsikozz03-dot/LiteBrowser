@@ -3,3 +3,6 @@ obj/
 UserData/
 links.json
 *.user
+
+single/
+*.zip

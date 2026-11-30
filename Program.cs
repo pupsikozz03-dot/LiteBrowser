@@ -67,10 +67,10 @@ public static class VectorIcons
     public static void Draw(Graphics g, string name, Rectangle bounds, Color color)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.PixelOffsetMode = PixelOffsetMode.Default;
 
-        float cx = bounds.X + bounds.Width / 2f;
-        float cy = bounds.Y + bounds.Height / 2f;
+        float cx = bounds.X + (bounds.Width / 2);
+        float cy = bounds.Y + (bounds.Height / 2);
 
         using var pen = new Pen(color, 1.55f)
         {
@@ -154,23 +154,20 @@ public static class VectorIcons
                 break;
 
             case "settings":
-                var gearPts = new List<PointF>();
-                int teeth = 6;
-                float rInner = 3.9f;
-                float rOuter = 5.6f;
-                for (int i = 0; i < teeth; i++)
+                using (var ringPen = new Pen(color, 1.6f))
                 {
-                    double baseAng = i * (2.0 * Math.PI / teeth);
-                    double step = (2.0 * Math.PI / teeth) / 4.0;
-                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng - step * 1.3) * rInner, cy + (float)Math.Sin(baseAng - step * 1.3) * rInner));
-                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng - step * 0.75) * rOuter, cy + (float)Math.Sin(baseAng - step * 0.75) * rOuter));
-                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng + step * 0.75) * rOuter, cy + (float)Math.Sin(baseAng + step * 0.75) * rOuter));
-                    gearPts.Add(new PointF(cx + (float)Math.Cos(baseAng + step * 1.3) * rInner, cy + (float)Math.Sin(baseAng + step * 1.3) * rInner));
+                    g.DrawEllipse(ringPen, cx - 3.6f, cy - 3.6f, 7.2f, 7.2f);
                 }
-                using (var gearPen = new Pen(color, 1.35f) { LineJoin = LineJoin.Round })
+                using (var toothPen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
-                    g.DrawPolygon(gearPen, gearPts.ToArray());
-                    g.DrawEllipse(gearPen, cx - 1.9f, cy - 1.9f, 3.8f, 3.8f);
+                    g.DrawLine(toothPen, cx, cy - 5.6f, cx, cy - 4.3f);
+                    g.DrawLine(toothPen, cx, cy + 4.3f, cx, cy + 5.6f);
+                    g.DrawLine(toothPen, cx - 5.6f, cy, cx - 4.3f, cy);
+                    g.DrawLine(toothPen, cx + 4.3f, cy, cx + 5.6f, cy);
+                    g.DrawLine(toothPen, cx - 3.9f, cy - 3.9f, cx - 3.0f, cy - 3.0f);
+                    g.DrawLine(toothPen, cx + 3.0f, cy - 3.0f, cx + 3.9f, cy - 3.9f);
+                    g.DrawLine(toothPen, cx - 3.9f, cy + 3.9f, cx - 3.0f, cy + 3.0f);
+                    g.DrawLine(toothPen, cx + 3.0f, cy + 3.0f, cx + 3.9f, cy + 3.9f);
                 }
                 break;
 
@@ -414,6 +411,8 @@ public class BrowserSettings
     public bool ShowBookmarksBar { get; set; } = true;
     public bool AdBlockEnabled { get; set; } = true;
     public bool RestoreSession { get; set; } = true;
+    public bool EcoMode { get; set; } = true;
+    public bool LowGpuMode { get; set; } = false;
 
     public string ProxyMode { get; set; } = "direct";
     public string ProxyPreset { get; set; } = "happ";
@@ -479,7 +478,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.10.3";
+    public const string CurrentVersion = "1.11";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -540,6 +539,17 @@ public class MainForm : Form
 
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool GetProcessMemoryInfo(IntPtr hProcess, out PROCESS_MEMORY_COUNTERS_EX2 ppsmemCounters, uint cb);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_POWER_THROTTLING_STATE
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass, ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
@@ -1992,6 +2002,7 @@ public class MainForm : Form
             AdditionalBrowserArguments =
                 $"{proxyArg}" +
                 $"--renderer-process-limit={procLimit} " +
+                (_settings.LowGpuMode ? "--disable-gpu --disable-gpu-compositing " : "--num-raster-threads=1 --enable-low-end-device-mode --disable-smooth-scrolling ") +
                 "--js-flags=\"--max-old-space-size=1024\" " +
                 "--disable-component-update " +
                 "--disable-domain-reliability " +
@@ -2078,6 +2089,39 @@ public class MainForm : Form
         wv.CoreWebView2.Settings.IsStatusBarEnabled = false;
         wv.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
         wv.CoreWebView2.Settings.IsReputationCheckingRequired = false;
+
+        if (_settings.EcoMode)
+        {
+            await wv.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
+                (() => {
+                    const style = document.createElement('style');
+                    style.textContent = '*, *::before, *::after { animation-iteration-count: 1 !important; scroll-behavior: auto !important; }';
+                    (document.head || document.documentElement).appendChild(style);
+
+                    let lastInput = performance.now();
+                    const wake = () => { lastInput = performance.now(); };
+                    ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(ev =>
+                        window.addEventListener(ev, wake, { passive: true, capture: true })
+                    );
+
+                    const origRaf = window.requestAnimationFrame.bind(window);
+                    let lastFrame = 0;
+                    window.requestAnimationFrame = function(cb) {
+                        const now = performance.now();
+                        const hasVideo = document.querySelector('video') !== null;
+                        if (!hasVideo && (now - lastInput > 2500)) {
+                            const wait = Math.max(0, 125 - (now - lastFrame));
+                            return setTimeout(() => {
+                                lastFrame = performance.now();
+                                origRaf(cb);
+                            }, wait);
+                        }
+                        lastFrame = now;
+                        return origRaf(cb);
+                    };
+                })();
+            ");
+        }
 
         // Перехват запросов разрешений (микрофон, камера, геолокация и др.) в фирменный UI
         wv.CoreWebView2.PermissionRequested += (_, e) =>
@@ -2274,6 +2318,16 @@ public class MainForm : Form
                 else if (msg.StartsWith("set_adblock:"))
                 {
                     _settings.AdBlockEnabled = msg["set_adblock:".Length..] == "1";
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_ecomode:"))
+                {
+                    _settings.EcoMode = msg["set_ecomode:".Length..] == "1";
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_lowgpu:"))
+                {
+                    _settings.LowGpuMode = msg["set_lowgpu:".Length..] == "1";
                     SaveSettings();
                 }
                 else if (msg.StartsWith("set_session:"))
@@ -2505,6 +2559,7 @@ public class MainForm : Form
                 int half = (w - 3) / 2;
                 t.WebView.SetBounds(0, 0, half, h);
                 t.WebView.Visible = true;
+                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else if (showSplit)
             {
@@ -2513,16 +2568,19 @@ public class MainForm : Form
                 _splitDivider.Visible = true;
                 t.WebView.SetBounds(half + 3, 0, w - half - 3, h);
                 t.WebView.Visible = true;
+                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else if (showPrimary)
             {
                 _splitDivider.Visible = false;
                 t.WebView.SetBounds(0, 0, w, h);
                 t.WebView.Visible = true;
+                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else
             {
                 t.WebView.Visible = false;
+                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = false;
             }
         }
         if (_downloadsFlyout.Visible) _downloadsFlyout.BringToFront();
@@ -2899,9 +2957,36 @@ public class MainForm : Form
         UpdateRamCounter();
     }
 
+    private readonly HashSet<int> _ecoAppliedPids = new();
+
+    private void ApplyEcoQoSToRenderers()
+    {
+        if (!_settings.EcoMode || _sharedEnv == null) return;
+        try
+        {
+            foreach (var info in _sharedEnv.GetProcessInfos())
+            {
+                if (info.Kind == CoreWebView2ProcessKind.Gpu || _ecoAppliedPids.Contains(info.ProcessId))
+                    continue;
+
+                using var p = Process.GetProcessById(info.ProcessId);
+                var state = new PROCESS_POWER_THROTTLING_STATE
+                {
+                    Version = 1,
+                    ControlMask = 0x1,
+                    StateMask = 0x1
+                };
+                SetProcessInformation(p.Handle, 4, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
+                _ecoAppliedPids.Add(info.ProcessId);
+            }
+        }
+        catch { }
+    }
+
     private async Task OnMaintenanceTickAsync()
     {
         StyleWebViewPopupWindows();
+        ApplyEcoQoSToRenderers();
 
         bool dlChanged = false;
         foreach (var d in _downloads)
@@ -3282,6 +3367,8 @@ public class MainForm : Form
         string safeProxyDomains = WebUtility.HtmlEncode(_settings.ProxyDomains ?? "");
 
         string adChecked = _settings.AdBlockEnabled ? "checked" : "";
+        string ecoChecked = _settings.EcoMode ? "checked" : "";
+        string gpuChecked = _settings.LowGpuMode ? "checked" : "";
         string sesChecked = _settings.RestoreSession ? "checked" : "";
         string bmChecked = _settings.ShowBookmarksBar ? "checked" : "";
         string safeDataDir = WebUtility.HtmlEncode(_dataDir);
@@ -3458,6 +3545,20 @@ public class MainForm : Form
                   <option value="850" {{ram850}}>850 МБ</option>
                   <option value="0" {{ram0}}>Без порога</option>
                 </select>
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Ультра-экономия CPU и GPU (Eco-режим)</div>
+                  <div class="desc">Снижает FPS в простое, убирает бесконечные анимации и включает Windows EcoQoS (0.1–0.5% нагрузки)</div>
+                </div>
+                <input type="checkbox" {{ecoChecked}} onchange="window.chrome.webview.postMessage('set_ecomode:' + (this.checked ? '1' : '0'))">
+              </div>
+              <div class="row">
+                <div>
+                  <div class="title">Полное отключение видеокарты (Software Render)</div>
+                  <div class="desc">Отключает GPU полностью, но переносит нагрузку на процессор (применится после перезапуска)</div>
+                </div>
+                <input type="checkbox" {{gpuChecked}} onchange="window.chrome.webview.postMessage('set_lowgpu:' + (this.checked ? '1' : '0'))">
               </div>
               <div class="row">
                 <div>

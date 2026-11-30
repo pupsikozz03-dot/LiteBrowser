@@ -55,6 +55,7 @@ $prog = $prog -replace 'public const string CurrentVersion = ".*?";', "public co
 [System.IO.File]::WriteAllText("$PWD\Program.cs", $prog, [System.Text.UTF8Encoding]::new($false))
 
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:GenerateDocumentationFile=false -o .\single
+if ($LASTEXITCODE -ne 0) { Write-Host 'Ошибка компиляции dotnet publish!' -ForegroundColor Red; exit 1 }
 
 (Get-Content .\installer.iss -Encoding UTF8) `
     -replace 'AppVersion=.*', "AppVersion=$verNum" `
@@ -68,6 +69,7 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 & $iscc .\installer.iss
+if ($LASTEXITCODE -ne 0) { Write-Host 'Ошибка сборки Inno Setup!' -ForegroundColor Red; exit 1 }
 
 $bullets = ($Changes | ForEach-Object { "- $_" }) -join "`n"
 $headingIcon = if ($Fix) { "🛠️" } else { "⚡" }

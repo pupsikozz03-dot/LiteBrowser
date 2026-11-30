@@ -478,7 +478,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.11";
+    public const string CurrentVersion = "1.11.1";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -2559,7 +2559,6 @@ public class MainForm : Form
                 int half = (w - 3) / 2;
                 t.WebView.SetBounds(0, 0, half, h);
                 t.WebView.Visible = true;
-                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else if (showSplit)
             {
@@ -2568,19 +2567,16 @@ public class MainForm : Form
                 _splitDivider.Visible = true;
                 t.WebView.SetBounds(half + 3, 0, w - half - 3, h);
                 t.WebView.Visible = true;
-                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else if (showPrimary)
             {
                 _splitDivider.Visible = false;
                 t.WebView.SetBounds(0, 0, w, h);
                 t.WebView.Visible = true;
-                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = true;
             }
             else
             {
                 t.WebView.Visible = false;
-                if (t.WebView.CoreWebView2 != null) t.WebView.CoreWebView2.IsVisible = false;
             }
         }
         if (_downloadsFlyout.Visible) _downloadsFlyout.BringToFront();

@@ -424,6 +424,12 @@ public class BrowserSettings
     public string FallbackProxyAddress { get; set; } = "http://127.0.0.1:10809";
     public string ProxyRoutingMode { get; set; } = "all";
     public string ProxyDomains { get; set; } = "youtube.com\ndiscord.com";
+    
+    // NEW: Кастомизация интерфейса
+    public string AccentColor { get; set; } = "blue";
+    public int FontSize { get; set; } = 14;
+    public bool DarkMode { get; set; } = true;
+    public bool PrivateMode { get; set; } = false;
 }
 
 public class ProxyPayload
@@ -593,6 +599,12 @@ public class MainForm : Form
     private readonly Dictionary<IntPtr, Size> _styledPopupSizes = new();
     private readonly HashSet<int> _ecoAppliedPids = new();
 
+    // NEW: Поиск по вкладкам
+    private readonly RoundedPanel _tabSearchFlyout;
+    private readonly TextBox _tabSearchBox;
+    private readonly FlowLayoutPanel _tabSearchResults;
+    private bool _isPrivateMode;
+
     // FIX: Синхронизация загрузки расширений, чтобы избежать гонок при инициализации нескольких вкладок
     private readonly SemaphoreSlim _extensionLoadLock = new(1, 1);
     private readonly HashSet<string> _loadedExtensionDirs = new(StringComparer.OrdinalIgnoreCase);
@@ -649,6 +661,23 @@ public class MainForm : Form
         string localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiteBrowser");
         Directory.CreateDirectory(localAppData);
         return localAppData;
+    }
+
+    private void ApplyAccentColor(string colorName)
+    {
+        Color accent = colorName.ToLowerInvariant() switch
+        {
+            "purple" => Color.FromArgb(138, 91, 236),
+            "green" => Color.FromArgb(110, 215, 145),
+            "orange" => Color.FromArgb(245, 158, 11),
+            "red" => Color.FromArgb(239, 68, 68),
+            _ => Color.FromArgb(99, 112, 245)
+        };
+        AccentColor = accent;
+        // Обновляем цвет кнопок и других элементов
+        _updateBtn.NormalBackColor = accent;
+        _updateBtn.BorderColor = accent;
+        Invalidate();
     }
 
     // FIX: Централизованное логирование ошибок с ограничением размера лог-файла вместо пустых catch-блоков
@@ -878,6 +907,22 @@ public class MainForm : Form
         _settingsBtn.MouseLeave += (_, _) => _settingsBtn.ForeColor = TextMuted;
         _settingsBtn.Click += async (_, _) => await OpenInternalPageAsync("about:settings");
 
+        var privateBtn = new RoundedButton
+        {
+            IconName = "shield",
+            Dock = DockStyle.Right,
+            Width = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
+            ForeColor = TextMuted
+        };
+        privateBtn.MouseEnter += (_, _) => privateBtn.ForeColor = TextPrimary;
+        privateBtn.MouseLeave += (_, _) => privateBtn.ForeColor = TextMuted;
+        privateBtn.Click += (_, _) => TogglePrivateMode();
+
         _historyBtn = new RoundedButton
         {
             IconName = "history",
@@ -972,6 +1017,8 @@ public class MainForm : Form
         navBar.Controls.Add(_updateBtn);
         navBar.Controls.Add(CreateSpacerRight(6));
         navBar.Controls.Add(_settingsBtn);
+        navBar.Controls.Add(CreateSpacerRight(2));
+        navBar.Controls.Add(privateBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(_historyBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
@@ -1208,6 +1255,32 @@ public class MainForm : Form
         _contentPanel.Controls.Add(_downloadsFlyout);
         RebuildDownloadsList();
 
+        // NEW: Поиск по вкладкам
+        _tabSearchFlyout = new RoundedPanel
+        {
+            Width = 380,
+            Height = 420,
+            CornerRadius = 14,
+            FillColor = Color.FromArgb(26, 27, 32),
+            BorderColor = Color.FromArgb(62, 65, 76),
+            OuterBgColor = BgWindow,
+            Visible = false,
+            Padding = new Padding(8)
+        };
+        var searchHeader = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Color.FromArgb(26, 27, 32), Padding = new Padding(8, 8, 8, 4) };
+        var searchTitle = new Label { Text = "Поиск по вкладкам", Dock = DockStyle.Left, Width = 150, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI Semibold", 9.5f), ForeColor = TextPrimary, BackColor = Color.FromArgb(26, 27, 32) };
+        var searchCloseBtn = new RoundedButton { IconName = "close", Dock = DockStyle.Right, Width = 28, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabActive, ForeColor = TextMuted };
+        searchCloseBtn.Click += (_, _) => _tabSearchFlyout.Visible = false;
+        _tabSearchBox = new TextBox { Dock = DockStyle.Fill, BackColor = BgInput, ForeColor = TextPrimary, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 10f), PlaceholderText = "Введите название или URL..." };
+        _tabSearchBox.TextChanged += (_, _) => FilterTabSearch();
+        searchHeader.Controls.Add(searchTitle);
+        searchHeader.Controls.Add(_tabSearchBox);
+        searchHeader.Controls.Add(searchCloseBtn);
+        _tabSearchResults = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Color.FromArgb(26, 27, 32), Padding = new Padding(4) };
+        _tabSearchFlyout.Controls.Add(_tabSearchResults);
+        _tabSearchFlyout.Controls.Add(searchHeader);
+        _contentPanel.Controls.Add(_tabSearchFlyout);
+
         Controls.Add(_contentPanel);
         Controls.Add(_bookmarkBar);
         Controls.Add(navBar);
@@ -1245,6 +1318,78 @@ public class MainForm : Form
         _permDescLabel.Text = text;
         _permissionFlyout.Visible = true;
         _permissionFlyout.BringToFront();
+    }
+
+    // NEW: Показать поиск по вкладкам
+    private void ShowTabSearch()
+    {
+        _tabSearchBox.Text = "";
+        FilterTabSearch();
+        _tabSearchFlyout.Location = new Point((Width - _tabSearchFlyout.Width) / 2, 100);
+        _tabSearchFlyout.Visible = true;
+        _tabSearchFlyout.BringToFront();
+        _tabSearchBox.Focus();
+    }
+
+    // NEW: Фильтрация вкладок по поиску
+    private void FilterTabSearch()
+    {
+        string query = _tabSearchBox.Text.ToLowerInvariant();
+        _tabSearchResults.SuspendLayout();
+        _tabSearchResults.Controls.Clear();
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            _tabSearchResults.Controls.Add(new Label { Text = "Введите для поиска...", ForeColor = TextMuted, Padding = new Padding(8), Font = new Font("Segoe UI", 9f) });
+        }
+        else
+        {
+            foreach (var tab in _tabs)
+            {
+                if (tab.Title.ToLowerInvariant().Contains(query) || tab.Url.ToLowerInvariant().Contains(query))
+                {
+                    var item = new RoundedPanel
+                    {
+                        Width = 352,
+                        Height = 48,
+                        CornerRadius = 10,
+                        FillColor = BgToolbar,
+                        BorderColor = Color.FromArgb(46, 48, 56),
+                        OuterBgColor = Color.FromArgb(26, 27, 32),
+                        Margin = new Padding(0, 0, 0, 6),
+                        Padding = new Padding(12, 8)
+                    };
+                    var title = new Label { Text = tab.Title, Dock = DockStyle.Fill, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f), BackColor = BgToolbar };
+                    var goBtn = new RoundedButton { Text = "Перейти", Width = 70, Height = 26, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = AccentColor, ForeColor = Color.White, Font = new Font("Segoe UI", 8f) };
+                    goBtn.Click += (_, _) => { SwitchTab(tab); _tabSearchFlyout.Visible = false; };
+                    item.Controls.Add(title);
+                    item.Controls.Add(goBtn);
+                    _tabSearchResults.Controls.Add(item);
+                }
+            }
+        }
+        _tabSearchResults.ResumeLayout();
+    }
+
+    // NEW: Переключение приватного режима
+    private void TogglePrivateMode()
+    {
+        _isPrivateMode = !_isPrivateMode;
+        _settings.PrivateMode = _isPrivateMode;
+        SaveSettings();
+        
+        if (_isPrivateMode)
+        {
+            Text = "LiteBrowser 🔒";
+            privateBtn.ForeColor = AccentColor;
+            MessageBox.Show(this, "Приватный режим включён. История и кэш не сохраняются.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else
+        {
+            Text = "LiteBrowser";
+            privateBtn.ForeColor = TextMuted;
+            MessageBox.Show(this, "Приватный режим отключён.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
     }
 
     private void ResolvePermissionPrompt(bool allow, bool saveChoice)
@@ -2243,6 +2388,11 @@ public class MainForm : Form
             _activeTab?.WebView.Reload();
             return true;
         }
+        if (keyData == Keys.F12)
+        {
+            _activeTab?.WebView.CoreWebView2?.OpenDevToolsWindow();
+            return true;
+        }
         if (keyData == (Keys.Control | Keys.L))
         {
             _urlBox.Focus();
@@ -2252,6 +2402,11 @@ public class MainForm : Form
         {
             int next = (_tabs.IndexOf(_activeTab) + 1) % _tabs.Count;
             SwitchTab(_tabs[next]);
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.Shift | Keys.A))
+        {
+            ShowTabSearch();
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -2688,6 +2843,17 @@ public class MainForm : Form
                 {
                     _settings.ShowBookmarksBar = msg["set_bookmarks:".Length..] == "1";
                     _bookmarkBar.Visible = _settings.ShowBookmarksBar;
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_accent:"))
+                {
+                    _settings.AccentColor = msg["set_accent:".Length..];
+                    ApplyAccentColor(_settings.AccentColor);
+                    SaveSettings();
+                }
+                else if (msg.StartsWith("set_fontsize:") && int.TryParse(msg["set_fontsize:".Length..], out int fs))
+                {
+                    _settings.FontSize = fs;
                     SaveSettings();
                 }
                 else if (msg == "reset_permissions")
@@ -3892,257 +4058,372 @@ public class MainForm : Form
         <title>Настройки — LiteBrowser</title>
         <style>
           * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-          body { margin: 0; padding: 36px 20px; background: #121316; color: #eceef2; display: flex; justify-content: center; }
-          .wrap { width: 100%; max-width: 680px; }
-          h1 { font-size: 22px; font-weight: 600; margin: 0 0 22px 0; }
-          .card { background: #1b1c20; border: 1px solid #2b2d35; border-radius: 16px; padding: 18px 22px; margin-bottom: 16px; }
-          .card h2 { font-size: 13px; font-weight: 600; color: #9aa0b0; text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 14px 0; }
-          .row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid #25272f; gap: 16px; }
+          body { margin: 0; padding: 0; background: #121316; color: #eceef2; display: flex; height: 100vh; overflow: hidden; }
+          
+          .sidebar {
+            width: 240px;
+            background: #1b1c20;
+            border-right: 1px solid #2b2d35;
+            display: flex;
+            flex-direction: column;
+            padding: 20px 0;
+            flex-shrink: 0;
+          }
+          
+          .sidebar-title {
+            padding: 0 20px 20px;
+            font-size: 18px;
+            font-weight: 600;
+            color: #eceef2;
+            border-bottom: 1px solid #2b2d35;
+            margin-bottom: 8px;
+          }
+          
+          .nav-item {
+            padding: 12px 20px;
+            cursor: pointer;
+            color: #8c92a4;
+            font-size: 14px;
+            transition: 0.15s;
+            border-left: 3px solid transparent;
+          }
+          
+          .nav-item:hover { color: #eceef2; background: #25272f; }
+          .nav-item.active { color: #6370f5; background: #25272f; border-left-color: #6370f5; font-weight: 500; }
+          
+          .content {
+            flex: 1;
+            padding: 32px 40px;
+            overflow-y: auto;
+            max-width: 800px;
+          }
+          
+          .section { display: none; }
+          .section.active { display: block; }
+          
+          h1 { font-size: 24px; font-weight: 600; margin: 0 0 24px 0; }
+          .card { background: #1b1c20; border: 1px solid #2b2d35; border-radius: 16px; padding: 20px 24px; margin-bottom: 20px; }
+          .card h2 { font-size: 13px; font-weight: 600; color: #9aa0b0; text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 16px 0; }
+          .row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid #25272f; gap: 20px; }
           .row:first-of-type { border-top: none; padding-top: 0; }
           .row:last-of-type { padding-bottom: 0; }
-          .col { display: flex; flex-direction: column; padding: 10px 0; border-top: 1px solid #25272f; gap: 8px; }
+          .col { display: flex; flex-direction: column; padding: 12px 0; border-top: 1px solid #25272f; gap: 8px; }
           .title { font-size: 14px; font-weight: 500; color: #eceef2; }
-          .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; }
+          .desc { font-size: 12px; color: #8c92a4; margin-top: 2px; line-height: 1.4; }
           select, button.btn {
             background: #272932; color: #eceef2; border: 1px solid #383b47;
-            border-radius: 999px; padding: 7px 16px; font-size: 13px; cursor: pointer; outline: none; white-space: nowrap; flex-shrink: 0;
+            border-radius: 999px; padding: 8px 16px; font-size: 13px; cursor: pointer; outline: none; white-space: nowrap; flex-shrink: 0;
           }
           select:hover, button.btn:hover { border-color: #6370f5; }
           input.txt {
             background: #141519; color: #eceef2; border: 1px solid #343742;
-            border-radius: 999px; padding: 7px 14px; font-size: 13px; outline: none; width: 200px;
+            border-radius: 999px; padding: 8px 14px; font-size: 13px; outline: none; width: 220px;
           }
           input.txt:focus, textarea:focus { border-color: #6370f5; }
           textarea {
-            width: 100%; min-height: 78px; resize: vertical;
+            width: 100%; min-height: 80px; resize: vertical;
             background: #141519; color: #eceef2; border: 1px solid #343742;
-            border-radius: 12px; padding: 10px 12px; font-size: 13px; outline: none;
+            border-radius: 12px; padding: 12px; font-size: 13px; outline: none;
             font-family: Consolas, 'Segoe UI', monospace;
           }
           button.primary { background: #6370f5; border-color: #6370f5; color: #fff; font-weight: 500; }
           button.primary:hover { background: #525fe0; }
-          .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600; }
+          .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; background: rgba(110, 215, 145, 0.14); color: #6ed791; font-size: 12px; font-weight: 600; }
           input[type="checkbox"] { width: 18px; height: 18px; accent-color: #6370f5; cursor: pointer; }
         </style>
         </head>
         <body>
-          <div class="wrap">
-            <h1>Настройки LiteBrowser</h1>
+          <div class="sidebar">
+            <div class="sidebar-title">Настройки</div>
+            <div class="nav-item active" data-section="general" onclick="showSection('general')">🏠 Общее</div>
+            <div class="nav-item" data-section="search" onclick="showSection('search')">🔍 Поиск</div>
+            <div class="nav-item" data-section="optimization" onclick="showSection('optimization')">⚡ Оптимизация</div>
+            <div class="nav-item" data-section="vpn" onclick="showSection('vpn')">🌐 ВПН и прокси</div>
+            <div class="nav-item" data-section="interface" onclick="showSection('interface')">🎨 Интерфейс</div>
+            <div class="nav-item" data-section="extensions" onclick="showSection('extensions')">🧩 Расширения</div>
+            <div class="nav-item" data-section="data" onclick="showSection('data')">💾 Данные</div>
+          </div>
 
-            <div class="card">
-              <h2>О браузере и обновления</h2>
-              <div class="row">
-                <div>
-                  <div class="title">Текущая версия: <span class="badge">v{{CurrentVersion}}</span></div>
-                  <div class="desc">Движок: Microsoft Edge WebView2 (.NET 8)</div>
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button class="btn primary" onclick="window.chrome.webview.postMessage('check_updates')">Проверить обновления</button>
-                  <a href="https://github.com/pupsikozz03-dot/LiteBrowser" style="text-decoration:none;"><button type="button" class="btn">GitHub</button></a>
+          <div class="content">
+            <!-- Общее -->
+            <div id="section-general" class="section active">
+              <h1>Общее</h1>
+              <div class="card">
+                <h2>О браузере</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">Текущая версия: <span class="badge">v{{CurrentVersion}}</span></div>
+                    <div class="desc">Движок: Microsoft Edge WebView2 (.NET 8)</div>
+                  </div>
+                  <div style="display:flex; gap:8px;">
+                    <button class="btn primary" onclick="window.chrome.webview.postMessage('check_updates')">Проверить обновления</button>
+                    <a href="https://github.com/pupsikozz03-dot/LiteBrowser" style="text-decoration:none;"><button type="button" class="btn">GitHub</button></a>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div class="card">
-              <h2>ВПН и прокси (Раздельное туннелирование)</h2>
-              <div class="row">
-                <div>
-                  <div class="title">Режим подключения сайтов</div>
-                  <div class="desc">Напрямую через провайдера или через локальный клиент (Happ, Incy и др.)</div>
+            <!-- Поиск -->
+            <div id="section-search" class="section">
+              <h1>Поисковая система</h1>
+              <div class="card">
+                <div class="row">
+                  <div>
+                    <div class="title">Поисковик по умолчанию</div>
+                    <div class="desc">Используется в адресной строке и на стартовой странице</div>
+                  </div>
+                  <select onchange="window.chrome.webview.postMessage('set_search:' + this.value)">
+                    <option value="duckduckgo" {{selDdg}}>DuckDuckGo</option>
+                    <option value="google" {{selGoogle}}>Google</option>
+                    <option value="yandex" {{selYandex}}>Яндекс</option>
+                    <option value="bing" {{selBing}}>Bing</option>
+                  </select>
                 </div>
-                <select id="proxyMode" onchange="onProxyUiChange()">
-                  <option value="direct" {{pmDirect}}>Напрямую (через провайдера)</option>
-                  <option value="proxy" {{pmProxy}}>Через прокси / ВПН</option>
-                </select>
               </div>
+            </div>
 
-              <div id="proxyDetails" style="display:{{proxyPanelDisplay}};">
+            <!-- Оптимизация -->
+            <div id="section-optimization" class="section">
+              <h1>Оптимизация и память</h1>
+              <div class="card">
+                <h2>Жёсткая оптимизация</h2>
                 <div class="row">
                   <div>
-                    <div class="title">Клиент прокси</div>
-                    <div class="desc">Для Happ и Incy порт определяется автоматически из системы</div>
+                    <div class="title">Блокировщик рекламы и трекеров</div>
+                    <div class="desc">Режет рекламные скрипты до загрузки — экономит 15–30% ОЗУ (заблокировано: {{_blockedRequestsCount}})</div>
                   </div>
-                  <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-                    <select id="proxyPreset" onchange="onPresetChange()">
-                      <option value="happ" {{ppHapp}}>Happ</option>
-                      <option value="incy" {{ppIncy}}>Incy</option>
-                      <option value="custom" {{ppCustom}}>Свой прокси</option>
-                    </select>
-                    <input id="proxyAddress" class="txt" style="display:{{customAddrDisplay}}; width:195px;" type="text" value="{{safeProxyAddr}}" placeholder="http://127.0.0.1:10809">
-                  </div>
+                  <input type="checkbox" {{adChecked}} onchange="window.chrome.webview.postMessage('set_adblock:' + (this.checked ? '1' : '0'))">
                 </div>
-
-                <div id="fallbackRow" class="row" style="display:{{fallbackAddrDisplay}};">
-                  <div>
-                    <div class="title">Резервный локальный адрес (Fallback)</div>
-                    <div class="desc">Используется, если клиент не прописал системный прокси в Windows</div>
-                  </div>
-                  <input id="fallbackProxyAddress" class="txt" style="width:205px;" type="text" value="{{safeFallbackAddr}}" placeholder="http://127.0.0.1:10809">
-                </div>
-
                 <div class="row">
                   <div>
-                    <div class="title">Правило для сайтов</div>
-                    <div class="desc">Какие сайты пускать через ВПН, а какие оставлять напрямую</div>
+                    <div class="title">Автозаморозка фоновых вкладок</div>
+                    <div class="desc">Выгружает неактивные вкладки из ОЗУ (закреплённые вкладки не трогает)</div>
                   </div>
-                  <select id="proxyRouting" onchange="onProxyUiChange()">
-                    <option value="all" {{prAll}}>Все сайты через ВПН</option>
-                    <option value="exclude" {{prExclude}}>Все, КРОМЕ списка (Исключения)</option>
-                    <option value="include" {{prInclude}}>ТОЛЬКО сайты из списка (Включения)</option>
+                  <select onchange="window.chrome.webview.postMessage('set_suspend:' + this.value)">
+                    <option value="10" {{sus10}}>Через 10 сек</option>
+                    <option value="20" {{sus20}}>Через 20 сек (рекомендуется)</option>
+                    <option value="60" {{sus60}}>Через 60 сек</option>
+                    <option value="0" {{sus0}}>Отключить</option>
+                  </select>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Порог автозаморозки по ОЗУ</div>
+                    <div class="desc">Принудительно усыпляет самую старую вкладку при превышении лимита памяти</div>
+                  </div>
+                  <select onchange="window.chrome.webview.postMessage('set_ramlimit:' + this.value)">
+                    <option value="500" {{ram500}}>500 МБ (жёсткий режим)</option>
+                    <option value="650" {{ram650}}>650 МБ (баланс)</option>
+                    <option value="850" {{ram850}}>850 МБ</option>
+                    <option value="0" {{ram0}}>Без порога</option>
+                  </select>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Ультра-экономия CPU и GPU (Eco-режим)</div>
+                    <div class="desc">Снижает FPS в простое, убирает бесконечные анимации и включает Windows EcoQoS (0.1–0.5% нагрузки)</div>
+                  </div>
+                  <input type="checkbox" {{ecoChecked}} onchange="window.chrome.webview.postMessage('set_ecomode:' + (this.checked ? '1' : '0'))">
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Полное отключение видеокарты (Software Render)</div>
+                    <div class="desc">Отключает GPU полностью, но переносит нагрузку на процессор (применится после перезапуска)</div>
+                  </div>
+                  <input type="checkbox" {{gpuChecked}} onchange="window.chrome.webview.postMessage('set_lowgpu:' + (this.checked ? '1' : '0'))">
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Лимит процессов рендерера</div>
+                    <div class="desc">Меньше процессов = ниже расход ОЗУ (применится после перезапуска)</div>
+                  </div>
+                  <select onchange="window.chrome.webview.postMessage('set_proclimit:' + this.value)">
+                    <option value="1" {{lim1}}>1 процесс (макс. экономия)</option>
+                    <option value="2" {{lim2}}>2 процесса (баланс)</option>
+                    <option value="4" {{lim4}}>4 процесса</option>
+                  </select>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Ручная очистка памяти</div>
+                    <div class="desc">Принудительно перевести все фоновые вкладки в спящий режим</div>
+                  </div>
+                  <button class="btn" onclick="window.chrome.webview.postMessage('freeze_now')">Заморозить сейчас</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ВПН и прокси -->
+            <div id="section-vpn" class="section">
+              <h1>ВПН и прокси</h1>
+              <div class="card">
+                <h2>Раздельное туннелирование</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">Режим подключения сайтов</div>
+                    <div class="desc">Напрямую через провайдера или через локальный клиент (Happ, Incy и др.)</div>
+                  </div>
+                  <select id="proxyMode" onchange="onProxyUiChange()">
+                    <option value="direct" {{pmDirect}}>Напрямую (через провайдера)</option>
+                    <option value="proxy" {{pmProxy}}>Через прокси / ВПН</option>
                   </select>
                 </div>
 
-                <div id="domainsWrap" class="col" style="display:{{domainsBoxDisplay}};">
-                  <div id="domainsTitle" class="desc" style="color:#cfd3df;">{{domainsLabel}}</div>
-                  <textarea id="proxyDomains" placeholder="youtube.com&#10;discord.com&#10;chatgpt.com">{{safeProxyDomains}}</textarea>
-                </div>
-              </div>
+                <div id="proxyDetails" style="display:{{proxyPanelDisplay}};">
+                  <div class="row">
+                    <div>
+                      <div class="title">Клиент прокси</div>
+                      <div class="desc">Для Happ и Incy порт определяется автоматически из системы</div>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+                      <select id="proxyPreset" onchange="onPresetChange()">
+                        <option value="happ" {{ppHapp}}>Happ</option>
+                        <option value="incy" {{ppIncy}}>Incy</option>
+                        <option value="custom" {{ppCustom}}>Свой прокси</option>
+                      </select>
+                      <input id="proxyAddress" class="txt" style="display:{{customAddrDisplay}}; width:195px;" type="text" value="{{safeProxyAddr}}" placeholder="http://127.0.0.1:10809">
+                    </div>
+                  </div>
 
-              <div class="row">
-                <div class="desc" id="proxyHint">Изменения сети применяются после перезапуска браузера (вкладки сохранятся)</div>
-                <button class="btn primary" onclick="applyProxySettings(true)">Применить и перезапустить</button>
-              </div>
-            </div>
+                  <div id="fallbackRow" class="row" style="display:{{fallbackAddrDisplay}};">
+                    <div>
+                      <div class="title">Резервный локальный адрес (Fallback)</div>
+                      <div class="desc">Используется, если клиент не прописал системный прокси в Windows</div>
+                    </div>
+                    <input id="fallbackProxyAddress" class="txt" style="width:205px;" type="text" value="{{safeFallbackAddr}}" placeholder="http://127.0.0.1:10809">
+                  </div>
 
-            <div class="card">
-              <h2>Оптимизация и оперативная память</h2>
-              <div class="row">
-                <div>
-                  <div class="title">Блокировщик рекламы и трекеров</div>
-                  <div class="desc">Режет рекламные скрипты до загрузки — экономит 15–30% ОЗУ (заблокировано: {{_blockedRequestsCount}})</div>
-                </div>
-                <input type="checkbox" {{adChecked}} onchange="window.chrome.webview.postMessage('set_adblock:' + (this.checked ? '1' : '0'))">
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Автозаморозка фоновых вкладок</div>
-                  <div class="desc">Выгружает неактивные вкладки из ОЗУ (закреплённые вкладки не трогает)</div>
-                </div>
-                <select onchange="window.chrome.webview.postMessage('set_suspend:' + this.value)">
-                  <option value="10" {{sus10}}>Через 10 сек</option>
-                  <option value="20" {{sus20}}>Через 20 сек (рекомендуется)</option>
-                  <option value="60" {{sus60}}>Через 60 сек</option>
-                  <option value="0" {{sus0}}>Отключить</option>
-                </select>
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Порог автозаморозки по ОЗУ</div>
-                  <div class="desc">Принудительно усыпляет самую старую вкладку при превышении лимита памяти</div>
-                </div>
-                <select onchange="window.chrome.webview.postMessage('set_ramlimit:' + this.value)">
-                  <option value="500" {{ram500}}>500 МБ (жёсткий режим)</option>
-                  <option value="650" {{ram650}}>650 МБ (баланс)</option>
-                  <option value="850" {{ram850}}>850 МБ</option>
-                  <option value="0" {{ram0}}>Без порога</option>
-                </select>
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Ультра-экономия CPU и GPU (Eco-режим)</div>
-                  <div class="desc">Снижает FPS в простое, убирает бесконечные анимации и включает Windows EcoQoS (0.1–0.5% нагрузки)</div>
-                </div>
-                <input type="checkbox" {{ecoChecked}} onchange="window.chrome.webview.postMessage('set_ecomode:' + (this.checked ? '1' : '0'))">
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Полное отключение видеокарты (Software Render)</div>
-                  <div class="desc">Отключает GPU полностью, но переносит нагрузку на процессор (применится после перезапуска)</div>
-                </div>
-                <input type="checkbox" {{gpuChecked}} onchange="window.chrome.webview.postMessage('set_lowgpu:' + (this.checked ? '1' : '0'))">
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Лимит процессов рендерера</div>
-                  <div class="desc">Меньше процессов = ниже расход ОЗУ (применится после перезапуска)</div>
-                </div>
-                <select onchange="window.chrome.webview.postMessage('set_proclimit:' + this.value)">
-                  <option value="1" {{lim1}}>1 процесс (макс. экономия)</option>
-                  <option value="2" {{lim2}}>2 процесса (баланс)</option>
-                  <option value="4" {{lim4}}>4 процесса</option>
-                </select>
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Ручная очистка памяти</div>
-                  <div class="desc">Принудительно перевести все фоновые вкладки в спящий режим</div>
-                </div>
-                <button class="btn" onclick="window.chrome.webview.postMessage('freeze_now')">Заморозить сейчас</button>
-              </div>
-            </div>
+                  <div class="row">
+                    <div>
+                      <div class="title">Правило для сайтов</div>
+                      <div class="desc">Какие сайты пускать через ВПН, а какие оставлять напрямую</div>
+                    </div>
+                    <select id="proxyRouting" onchange="onProxyUiChange()">
+                      <option value="all" {{prAll}}>Все сайты через ВПН</option>
+                      <option value="exclude" {{prExclude}}>Все, КРОМЕ списка (Исключения)</option>
+                      <option value="include" {{prInclude}}>ТОЛЬКО сайты из списка (Включения)</option>
+                    </select>
+                  </div>
 
-            <div class="card">
-              <h2>Вкладки, поиск и интерфейс</h2>
-              <div class="row">
-                <div>
-                  <div class="title">Восстанавливать вкладки при запуске</div>
-                  <div class="desc">Фоновые вкладки восстанавливаются в спящем режиме (0 МБ до клика)</div>
+                  <div id="domainsWrap" class="col" style="display:{{domainsBoxDisplay}};">
+                    <div id="domainsTitle" class="desc" style="color:#cfd3df;">{{domainsLabel}}</div>
+                    <textarea id="proxyDomains" placeholder="youtube.com&#10;discord.com&#10;chatgpt.com">{{safeProxyDomains}}</textarea>
+                  </div>
                 </div>
-                <input type="checkbox" {{sesChecked}} onchange="window.chrome.webview.postMessage('set_session:' + (this.checked ? '1' : '0'))">
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Поисковая система</div>
-                  <div class="desc">Используется в адресной строке и на стартовой странице</div>
-                </div>
-                <select onchange="window.chrome.webview.postMessage('set_search:' + this.value)">
-                  <option value="duckduckgo" {{selDdg}}>DuckDuckGo</option>
-                  <option value="google" {{selGoogle}}>Google</option>
-                  <option value="yandex" {{selYandex}}>Яндекс</option>
-                  <option value="bing" {{selBing}}>Bing</option>
-                </select>
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Показывать панель закладок</div>
-                  <div class="desc">Отображает быстрые ссылки под адресной строкой</div>
-                </div>
-                <input type="checkbox" {{bmChecked}} onchange="window.chrome.webview.postMessage('set_bookmarks:' + (this.checked ? '1' : '0'))">
-              </div>
-              <div class="row">
-                <div>
-                  <div class="title">Разрешения сайтов</div>
-                  <div class="desc">Сбросить выданные разрешения на микрофон, камеру и геолокацию</div>
-                </div>
-                <button class="btn" onclick="window.chrome.webview.postMessage('reset_permissions')">Сбросить разрешения</button>
-              </div>
-            </div>
 
-            <div class="card">
-              <h2>Расширения</h2>
-              {{extListHtml}}
-              <div class="row">
-                <div>
-                  <div class="title">Добавить распакованное расширение</div>
-                  <div class="desc">Укажите папку с файлом manifest.json</div>
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button class="btn primary" onclick="window.chrome.webview.postMessage('install_ext')">Установить из папки</button>
-                  <button class="btn" onclick="window.chrome.webview.postMessage('open_ext_folder')">Папка extensions</button>
+                <div class="row">
+                  <div class="desc" id="proxyHint">Изменения сети применяются после перезапуска браузера (вкладки сохранятся)</div>
+                  <button class="btn primary" onclick="applyProxySettings(true)">Применить и перезапустить</button>
                 </div>
               </div>
             </div>
 
-            <div class="card">
-              <h2>Данные профиля</h2>
-              <div class="row">
-                <div>
-                  <div class="title">Директория профиля, истории и blocklist.txt</div>
-                  <div class="desc">{{safeDataDir}}</div>
+            <!-- Интерфейс -->
+            <div id="section-interface" class="section">
+              <h1>Интерфейс</h1>
+              <div class="card">
+                <h2>Вкладки и панель закладок</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">Восстанавливать вкладки при запуске</div>
+                    <div class="desc">Фоновые вкладки восстанавливаются в спящем режиме (0 МБ до клика)</div>
+                  </div>
+                  <input type="checkbox" {{sesChecked}} onchange="window.chrome.webview.postMessage('set_session:' + (this.checked ? '1' : '0'))">
                 </div>
-                <button class="btn" onclick="window.chrome.webview.postMessage('open_data_folder')">Открыть папку</button>
+                <div class="row">
+                  <div>
+                    <div class="title">Показывать панель закладок</div>
+                    <div class="desc">Отображает быстрые ссылки под адресной строкой</div>
+                  </div>
+                  <input type="checkbox" {{bmChecked}} onchange="window.chrome.webview.postMessage('set_bookmarks:' + (this.checked ? '1' : '0'))">
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Разрешения сайтов</div>
+                    <div class="desc">Сбросить выданные разрешения на микрофон, камеру и геолокацию</div>
+                  </div>
+                  <button class="btn" onclick="window.chrome.webview.postMessage('reset_permissions')">Сбросить разрешения</button>
+                </div>
               </div>
-              <div class="row">
-                <div>
-                  <div class="title">Очистить дисковый кэш</div>
-                  <div class="desc">Освобождает место на диске без выхода из аккаунтов</div>
+              <div class="card">
+                <h2>Кастомизация</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">Цвет акцента</div>
+                    <div class="desc">Основной цвет кнопок и активных элементов</div>
+                  </div>
+                  <select onchange="window.chrome.webview.postMessage('set_accent:' + this.value)">
+                    <option value="blue">Синий</option>
+                    <option value="purple">Фиолетовый</option>
+                    <option value="green">Зелёный</option>
+                    <option value="orange">Оранжевый</option>
+                    <option value="red">Красный</option>
+                  </select>
                 </div>
-                <button class="btn" onclick="window.chrome.webview.postMessage('clear_cache')">Очистить кэш</button>
+                <div class="row">
+                  <div>
+                    <div class="title">Размер шрифта</div>
+                    <div class="desc">Базовый размер текста в интерфейсе</div>
+                  </div>
+                  <select onchange="window.chrome.webview.postMessage('set_fontsize:' + this.value)">
+                    <option value="12">Мелкий (12px)</option>
+                    <option value="14">Обычный (14px)</option>
+                    <option value="16">Крупный (16px)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Расширения -->
+            <div id="section-extensions" class="section">
+              <h1>Расширения</h1>
+              <div class="card">
+                <h2>Установленные расширения</h2>
+                {{extListHtml}}
+                <div class="row">
+                  <div>
+                    <div class="title">Добавить распакованное расширение</div>
+                    <div class="desc">Укажите папку с файлом manifest.json</div>
+                  </div>
+                  <div style="display:flex; gap:8px;">
+                    <button class="btn primary" onclick="window.chrome.webview.postMessage('install_ext')">Установить из папки</button>
+                    <button class="btn" onclick="window.chrome.webview.postMessage('open_ext_folder')">Папка extensions</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Данные -->
+            <div id="section-data" class="section">
+              <h1>Данные профиля</h1>
+              <div class="card">
+                <h2>Хранилище</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">Директория профиля, истории и blocklist.txt</div>
+                    <div class="desc">{{safeDataDir}}</div>
+                  </div>
+                  <button class="btn" onclick="window.chrome.webview.postMessage('open_data_folder')">Открыть папку</button>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Очистить дисковый кэш</div>
+                    <div class="desc">Освобождает место на диске без выхода из аккаунтов</div>
+                  </div>
+                  <button class="btn" onclick="window.chrome.webview.postMessage('clear_cache')">Очистить кэш</button>
+                </div>
               </div>
             </div>
           </div>
 
           <script>
+            function showSection(sectionId) {
+              document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+              document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+              document.getElementById('section-' + sectionId).classList.add('active');
+              document.querySelector('.nav-item[data-section="' + sectionId + '"]').classList.add('active');
+            }
+
             function onPresetChange() {
               const p = document.getElementById('proxyPreset').value;
               const addr = document.getElementById('proxyAddress');

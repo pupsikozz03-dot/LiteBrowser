@@ -8,8 +8,11 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -416,7 +419,9 @@ public class BrowserSettings
 
     public string ProxyMode { get; set; } = "direct";
     public string ProxyPreset { get; set; } = "happ";
-    public string ProxyAddress { get; set; } = "socks5://127.0.0.1:10808";
+    public string ProxyAddress { get; set; } = "http://127.0.0.1:10809";
+    // FIX: Настраиваемый резервный адрес прокси вместо жёстко зашитого в коде
+    public string FallbackProxyAddress { get; set; } = "http://127.0.0.1:10809";
     public string ProxyRoutingMode { get; set; } = "all";
     public string ProxyDomains { get; set; } = "youtube.com\ndiscord.com";
 }
@@ -425,7 +430,8 @@ public class ProxyPayload
 {
     public string ProxyMode { get; set; } = "direct";
     public string ProxyPreset { get; set; } = "happ";
-    public string ProxyAddress { get; set; } = "socks5://127.0.0.1:10808";
+    public string ProxyAddress { get; set; } = "http://127.0.0.1:10809";
+    public string FallbackProxyAddress { get; set; } = "http://127.0.0.1:10809";
     public string ProxyRoutingMode { get; set; } = "all";
     public string ProxyDomains { get; set; } = "";
     public bool Restart { get; set; }
@@ -478,7 +484,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.11.1";
+    public const string CurrentVersion = "1.11.2";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -574,6 +580,8 @@ public class MainForm : Form
     private readonly RoundedPanel _downloadsFlyout;
     private readonly FlowLayoutPanel _downloadsListPanel;
     private readonly List<DownloadEntry> _downloads = new();
+    // FIX: Синхронизация доступа к списку загрузок из асинхронных событий WebView2
+    private readonly object _downloadsLock = new();
 
     private readonly RoundedPanel _permissionFlyout;
     private readonly VectorIconBox _permIconBox;
@@ -583,6 +591,11 @@ public class MainForm : Form
     private readonly RoundedButton _permDenyBtn;
     private Action<bool>? _pendingPermissionCallback;
     private readonly Dictionary<IntPtr, Size> _styledPopupSizes = new();
+    private readonly HashSet<int> _ecoAppliedPids = new();
+
+    // FIX: Синхронизация загрузки расширений, чтобы избежать гонок при инициализации нескольких вкладок
+    private readonly SemaphoreSlim _extensionLoadLock = new(1, 1);
+    private readonly HashSet<string> _loadedExtensionDirs = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly List<TabItem> _tabs = new();
     private readonly Stack<string> _closedTabs = new();
@@ -599,6 +612,7 @@ public class MainForm : Form
     private readonly string _sessionPath;
     private readonly string _blocklistPath;
     private readonly string _permissionsPath;
+    private readonly string _logPath;
 
     private string _lastHistoryUrl = "";
     private DateTime _lastHistoryTime = DateTime.MinValue;
@@ -612,6 +626,7 @@ public class MainForm : Form
     private string? _latestNotes;
     private string? _latestAssetUrl;
     private string? _latestAssetName;
+    private string? _latestAssetSha256;
     private string? _latestReleasePageUrl;
     private bool _isUpdating;
 
@@ -636,10 +651,86 @@ public class MainForm : Form
         return localAppData;
     }
 
+    // FIX: Централизованное логирование ошибок с ограничением размера лог-файла вместо пустых catch-блоков
+    private void LogError(string context, Exception ex)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_logPath)) return;
+            if (File.Exists(_logPath) && new FileInfo(_logPath).Length > 512 * 1024)
+            {
+                string rotated = _logPath + ".old";
+                if (File.Exists(rotated)) File.Delete(rotated);
+                File.Move(_logPath, rotated);
+            }
+            string entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{context}] {ex.GetType().Name}: {ex.Message}\r\n";
+            File.AppendAllText(_logPath, entry, Encoding.UTF8);
+        }
+        catch
+        {
+            // Ошибки самого логгера подавляются, чтобы избежать бесконечной рекурсии
+        }
+    }
+
+    // FIX: Валидация путей перед передачей в Process.Start
+    private bool SafeStartProcess(string targetPath, string arguments = "", bool requireFile = false, bool requireDirectory = false)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(targetPath))
+                return false;
+
+            string fullPath = Path.GetFullPath(targetPath);
+            if (requireFile && !File.Exists(fullPath))
+                return false;
+            if (requireDirectory && !Directory.Exists(fullPath))
+                return false;
+
+            var psi = new ProcessStartInfo(fullPath)
+            {
+                UseShellExecute = true,
+                Arguments = arguments
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogError($"SafeStartProcess:{targetPath}", ex);
+            return false;
+        }
+    }
+
+    // FIX: Безопасное открытие папок и выделение файлов в Проводнике Windows
+    private void OpenInExplorer(string path, bool selectFile = false)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            string fullPath = Path.GetFullPath(path);
+            if (selectFile)
+            {
+                if (!File.Exists(fullPath)) return;
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                if (!Directory.Exists(fullPath)) return;
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{fullPath}\"") { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            LogError($"OpenInExplorer:{path}", ex);
+        }
+    }
+
     public MainForm()
     {
         Text = "LiteBrowser";
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+        catch (Exception ex) { LogError("MainForm.LoadIcon", ex); }
+
         Width = 1360;
         Height = 840;
         MinimumSize = new Size(760, 480);
@@ -659,6 +750,7 @@ public class MainForm : Form
         _sessionPath = Path.Combine(_dataDir, "session.json");
         _blocklistPath = Path.Combine(_dataDir, "blocklist.txt");
         _permissionsPath = Path.Combine(_dataDir, "permissions.json");
+        _logPath = Path.Combine(_dataDir, "litebrowser.log");
 
         InitBlocklist();
         LoadSettings();
@@ -916,7 +1008,6 @@ public class MainForm : Form
         };
         _contentPanel.Controls.Add(_splitDivider);
 
-        // Кастомная плашка запроса разрешений (микрофон, камера, геолокация, буфер обмена и др.)
         _permissionFlyout = new RoundedPanel
         {
             Width = 370,
@@ -1013,7 +1104,6 @@ public class MainForm : Form
         _permissionFlyout.Controls.Add(_permDenyBtn);
         _contentPanel.Controls.Add(_permissionFlyout);
 
-        // Всплывающее меню загрузок
         _downloadsFlyout = new RoundedPanel
         {
             Width = 368,
@@ -1070,7 +1160,10 @@ public class MainForm : Form
         };
         dlClearBtn.Click += (_, _) =>
         {
-            _downloads.RemoveAll(d => d.State != CoreWebView2DownloadState.InProgress);
+            lock (_downloadsLock)
+            {
+                _downloads.RemoveAll(d => d.State != CoreWebView2DownloadState.InProgress);
+            }
             RebuildDownloadsList();
         };
 
@@ -1086,10 +1179,11 @@ public class MainForm : Form
             ForeColor = TextMuted,
             Font = new Font("Segoe UI", 8.5f)
         };
+        // FIX: Валидация пути папки загрузок перед запуском Проводника (строка 1092)
         dlFolderBtn.Click += (_, _) =>
         {
             string dlDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-            if (Directory.Exists(dlDir)) Process.Start("explorer.exe", dlDir);
+            OpenInExplorer(dlDir, selectFile: false);
         };
 
         dlHeader.Controls.Add(dlTitle);
@@ -1195,7 +1289,6 @@ public class MainForm : Form
                     const int WS_EX_LAYERED = 0x00080000;
                     int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
 
-                    // Прозрачные окна с тенью (плавающая панель) не обводим рамкой DWM
                     if ((exStyle & WS_EX_LAYERED) != 0)
                         return true;
 
@@ -1218,21 +1311,36 @@ public class MainForm : Form
                 return true;
             }, IntPtr.Zero);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("StyleWebViewPopupWindows", ex);
+        }
     }
 
+    // FIX: Валидация JSON при загрузке разрешений с fallback на пустой словарь
     private void LoadPermissions()
     {
         try
         {
             if (File.Exists(_permissionsPath))
             {
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(_permissionsPath));
-                if (loaded != null)
-                    _savedPermissions = new Dictionary<string, bool>(loaded, StringComparer.OrdinalIgnoreCase);
+                string json = File.ReadAllText(_permissionsPath);
+                if (!string.IsNullOrWhiteSpace(json))
+                {
+                    var loaded = JsonSerializer.Deserialize<Dictionary<string, bool>>(json);
+                    if (loaded != null)
+                    {
+                        _savedPermissions = new Dictionary<string, bool>(loaded, StringComparer.OrdinalIgnoreCase);
+                        return;
+                    }
+                }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("LoadPermissions", ex);
+        }
+        _savedPermissions = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
     }
 
     private void SavePermissions()
@@ -1241,16 +1349,62 @@ public class MainForm : Form
         {
             File.WriteAllText(_permissionsPath, JsonSerializer.Serialize(_savedPermissions, new JsonSerializerOptions { WriteIndented = true }));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("SavePermissions", ex);
+        }
     }
 
-    private static string DetectClientProxyDirective()
+    // FIX: Валидация и нормализация адреса прокси (защита от инъекции флагов командной строки и некорректных форматов)
+    private static string? ValidateAndNormalizeProxyAddress(string? rawAddr)
+    {
+        if (string.IsNullOrWhiteSpace(rawAddr))
+            return null;
+
+        string cleaned = rawAddr.Trim();
+        if (cleaned.IndexOfAny(new[] { '"', '\'', '\r', '\n', '\0', ' ', ';', '\\' }) >= 0)
+            return null;
+
+        if (!cleaned.Contains("://", StringComparison.Ordinal))
+            cleaned = "http://" + cleaned;
+
+        if (!Uri.TryCreate(cleaned, UriKind.Absolute, out var uri))
+            return null;
+
+        string scheme = uri.Scheme.ToLowerInvariant();
+        if (scheme is not ("http" or "https" or "socks" or "socks5"))
+            return null;
+
+        if (string.IsNullOrWhiteSpace(uri.Host) || uri.Port <= 0 || uri.Port > 65535)
+            return null;
+
+        return $"{scheme}://{uri.Host}:{uri.Port}";
+    }
+
+    private static string FormatPacDirectiveFromNormalizedUri(string normalizedUri)
+    {
+        if (normalizedUri.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
+            return "SOCKS5 " + normalizedUri["socks5://".Length..];
+        if (normalizedUri.StartsWith("socks://", StringComparison.OrdinalIgnoreCase))
+            return "SOCKS " + normalizedUri["socks://".Length..];
+        if (normalizedUri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return "HTTPS " + normalizedUri["https://".Length..];
+        if (normalizedUri.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            return "PROXY " + normalizedUri["http://".Length..];
+        return "PROXY " + normalizedUri;
+    }
+
+    // FIX: Использование настраиваемого FallbackProxyAddress вместо жёстко зашитого адреса (строка 1283)
+    private string DetectClientProxyDirective()
     {
         try
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+            object? proxyEnableObj = key?.GetValue("ProxyEnable");
+            bool proxyEnabled = proxyEnableObj is int en && en == 1;
             string? server = key?.GetValue("ProxyServer")?.ToString();
-            if (!string.IsNullOrWhiteSpace(server))
+
+            if (proxyEnabled && !string.IsNullOrWhiteSpace(server))
             {
                 string? httpPart = null;
                 string? socksPart = null;
@@ -1261,26 +1415,37 @@ public class MainForm : Form
                     {
                         var kv = part.Split('=', 2);
                         if (kv.Length != 2) continue;
-                        if (kv[0].Equals("http", StringComparison.OrdinalIgnoreCase)) httpPart = kv[1].Trim();
-                        else if (kv[0].Equals("socks", StringComparison.OrdinalIgnoreCase)) socksPart = kv[1].Trim();
+                        string? validHostPort = ValidateAndNormalizeProxyAddress(kv[1].Trim());
+                        if (validHostPort == null) continue;
+
+                        if (kv[0].Equals("http", StringComparison.OrdinalIgnoreCase))
+                            httpPart = FormatPacDirectiveFromNormalizedUri(validHostPort);
+                        else if (kv[0].Equals("socks", StringComparison.OrdinalIgnoreCase))
+                            socksPart = "SOCKS5 " + validHostPort.Split("://", 2)[1];
                     }
                 }
                 else
                 {
-                    httpPart = server.Trim();
+                    string? validSingle = ValidateAndNormalizeProxyAddress(server.Trim());
+                    if (validSingle != null)
+                        httpPart = FormatPacDirectiveFromNormalizedUri(validSingle);
                 }
 
                 if (!string.IsNullOrEmpty(httpPart) && !string.IsNullOrEmpty(socksPart))
-                    return $"PROXY {httpPart}; SOCKS5 {socksPart}";
+                    return $"{httpPart}; {socksPart}";
                 if (!string.IsNullOrEmpty(httpPart))
-                    return $"PROXY {httpPart}";
+                    return httpPart;
                 if (!string.IsNullOrEmpty(socksPart))
-                    return $"SOCKS5 {socksPart}";
+                    return socksPart;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("DetectClientProxyDirective", ex);
+        }
 
-        return "PROXY 127.0.0.1:10809; SOCKS5 127.0.0.1:10808";
+        string? fallbackNormalized = ValidateAndNormalizeProxyAddress(_settings.FallbackProxyAddress);
+        return fallbackNormalized != null ? FormatPacDirectiveFromNormalizedUri(fallbackNormalized) : "";
     }
 
     private string BuildProxyArgument()
@@ -1294,23 +1459,19 @@ public class MainForm : Form
         if (preset == "happ" || preset == "incy")
         {
             pacProxyDirective = DetectClientProxyDirective();
+            if (string.IsNullOrEmpty(pacProxyDirective))
+                return "--no-proxy-server ";
         }
         else
         {
-            string rawAddr = (_settings.ProxyAddress ?? "").Trim();
-            if (string.IsNullOrEmpty(rawAddr))
-                return "";
-
-            if (rawAddr.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
-                pacProxyDirective = "SOCKS5 " + rawAddr["socks5://".Length..];
-            else if (rawAddr.StartsWith("socks://", StringComparison.OrdinalIgnoreCase))
-                pacProxyDirective = "SOCKS " + rawAddr["socks://".Length..];
-            else if (rawAddr.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-                pacProxyDirective = "PROXY " + rawAddr["http://".Length..];
-            else if (rawAddr.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                pacProxyDirective = "HTTPS " + rawAddr["https://".Length..];
-            else
-                pacProxyDirective = "PROXY " + rawAddr + "; SOCKS5 " + rawAddr;
+            // FIX: Строгая валидация пользовательского адреса прокси перед формированием PAC-скрипта
+            string? normalizedCustom = ValidateAndNormalizeProxyAddress(_settings.ProxyAddress);
+            if (normalizedCustom == null)
+            {
+                LogError("BuildProxyArgument", new FormatException($"Некорректный адрес прокси: {_settings.ProxyAddress}"));
+                return "--no-proxy-server ";
+            }
+            pacProxyDirective = FormatPacDirectiveFromNormalizedUri(normalizedCustom);
         }
 
         var domains = (_settings.ProxyDomains ?? "")
@@ -1324,7 +1485,7 @@ public class MainForm : Form
                 if (slash > 0) d = d[..slash];
                 return d.TrimStart('.');
             })
-            .Where(d => !string.IsNullOrEmpty(d))
+            .Where(d => !string.IsNullOrEmpty(d) && Regex.IsMatch(d, @"^[a-z0-9.-]+$"))
             .Distinct()
             .ToArray();
 
@@ -1401,7 +1562,10 @@ public class MainForm : Form
                 File.WriteAllText(_blocklistPath, "# Добавьте сюда свои домены для блокировки (по одному на строку)\r\n");
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("InitBlocklist", ex);
+        }
     }
 
     private bool IsHostBlocked(string host)
@@ -1464,6 +1628,7 @@ public class MainForm : Form
                 _latestVersionTag = tag;
                 _latestNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() : "";
                 _latestReleasePageUrl = root.TryGetProperty("html_url", out var htmlProp) ? htmlProp.GetString() : "https://github.com/pupsikozz03-dot/LiteBrowser/releases";
+                _latestAssetSha256 = null;
 
                 if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
                 {
@@ -1474,6 +1639,15 @@ public class MainForm : Form
                         {
                             _latestAssetName = name;
                             _latestAssetUrl = asset.GetProperty("browser_download_url").GetString();
+
+                            // FIX: Извлекаем SHA-256 дайджест ассета из GitHub API для верификации целостности
+                            if (asset.TryGetProperty("digest", out var digestProp))
+                            {
+                                string? digest = digestProp.GetString();
+                                if (!string.IsNullOrEmpty(digest) && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                                    _latestAssetSha256 = digest["sha256:".Length..].Trim();
+                            }
+
                             if (name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
                                 break;
                         }
@@ -1494,11 +1668,13 @@ public class MainForm : Form
         }
         catch (Exception ex)
         {
+            LogError("CheckForUpdatesAsync", ex);
             if (manual)
                 MessageBox.Show(this, $"Не удалось проверить обновления:\n{ex.Message}", "Ошибка сети", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
+    // FIX: Проверка SHA-256 хеша и PE-заголовка установщика + очистка временного файла при сбое
     private async Task PromptAndInstallUpdateAsync()
     {
         if (_isUpdating) return;
@@ -1547,10 +1723,13 @@ public class MainForm : Form
         _updateBtn.Enabled = false;
         _updateBtn.Text = "Загрузка...";
 
+        string safeFileName = Path.GetFileName(string.IsNullOrEmpty(_latestAssetName) ? $"LiteBrowser-Setup-{_latestVersionTag}.exe" : _latestAssetName);
+        string tempFile = Path.Combine(Path.GetTempPath(), safeFileName);
+
         try
         {
-            string fileName = string.IsNullOrEmpty(_latestAssetName) ? $"LiteBrowser-Setup-{_latestVersionTag}.exe" : _latestAssetName;
-            string tempFile = Path.Combine(Path.GetTempPath(), fileName);
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
 
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("LiteBrowser-Updater/1.0");
@@ -1560,35 +1739,67 @@ public class MainForm : Form
 
             long total = response.Content.Headers.ContentLength ?? -1;
             await using var contentStream = await response.Content.ReadAsStreamAsync();
-            await using var fileStream = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-
-            var buffer = new byte[8192];
-            long readTotal = 0;
-            int read;
-            while ((read = await contentStream.ReadAsync(buffer)) > 0)
+            await using (var fileStream = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true))
             {
-                await fileStream.WriteAsync(buffer.AsMemory(0, read));
-                readTotal += read;
-                if (total > 0)
+                var buffer = new byte[8192];
+                long readTotal = 0;
+                int read;
+                while ((read = await contentStream.ReadAsync(buffer)) > 0)
                 {
-                    int pct = (int)(readTotal * 100 / total);
-                    _updateBtn.Text = $"Скачивание {pct}%";
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read));
+                    readTotal += read;
+                    if (total > 0)
+                    {
+                        int pct = (int)(readTotal * 100 / total);
+                        _updateBtn.Text = $"Скачивание {pct}%";
+                    }
+                }
+                await fileStream.FlushAsync();
+            }
+
+            // Проверка целостности скачанного исполняемого файла (размер + заголовок MZ)
+            var fi = new FileInfo(tempFile);
+            if (!fi.Exists || fi.Length < 65536)
+                throw new InvalidDataException("Скачанный файл обновления повреждён или имеет недопустимый размер.");
+
+            using (var checkFs = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                int b0 = checkFs.ReadByte();
+                int b1 = checkFs.ReadByte();
+                if (b0 != 0x4D || b1 != 0x5A) // 'M', 'Z'
+                    throw new InvalidDataException("Скачанный файл не является корректным исполняемым файлом Windows.");
+
+                if (!string.IsNullOrEmpty(_latestAssetSha256))
+                {
+                    checkFs.Position = 0;
+                    byte[] hashBytes = await SHA256.HashDataAsync(checkFs);
+                    string actualSha256 = Convert.ToHexString(hashBytes);
+                    if (!actualSha256.Equals(_latestAssetSha256, StringComparison.OrdinalIgnoreCase))
+                        throw new CryptographicException($"Контрольная сумма SHA-256 не совпадает (ожидалось {_latestAssetSha256}, получено {actualSha256}).");
                 }
             }
-            await fileStream.FlushAsync();
-            fileStream.Close();
 
-            var psi = new ProcessStartInfo(tempFile)
-            {
-                UseShellExecute = true,
-                Arguments = fileName.Contains("Setup", StringComparison.OrdinalIgnoreCase) ? "/SILENT" : ""
-            };
-            Process.Start(psi);
+            string installArgs = safeFileName.Contains("Setup", StringComparison.OrdinalIgnoreCase) ? "/SILENT" : "";
+            if (!SafeStartProcess(tempFile, installArgs, requireFile: true))
+                throw new InvalidOperationException("Не удалось запустить установщик обновления.");
+
             Application.Exit();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Не удалось скачать обновление:\n{ex.Message}", "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            LogError("PromptAndInstallUpdateAsync", ex);
+            // FIX: Удаление временного файла при любой ошибке загрузки, проверки хеша или запуска
+            try
+            {
+                if (File.Exists(tempFile))
+                    File.Delete(tempFile);
+            }
+            catch (Exception delEx)
+            {
+                LogError("PromptAndInstallUpdateAsync.CleanupTemp", delEx);
+            }
+
+            MessageBox.Show(this, $"Не удалось установить обновление:\n{ex.Message}", "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _updateBtn.Text = $"Обновить Lite ({_latestVersionTag})";
             _updateBtn.Enabled = true;
             _isUpdating = false;
@@ -1619,7 +1830,11 @@ public class MainForm : Form
 
     private void UpdateDownloadsButtonIndicator()
     {
-        int activeCount = _downloads.Count(d => d.State == CoreWebView2DownloadState.InProgress);
+        int activeCount;
+        lock (_downloadsLock)
+        {
+            activeCount = _downloads.Count(d => d.State == CoreWebView2DownloadState.InProgress);
+        }
         _downloadsBtn.Text = "";
         _downloadsBtn.IconName = "downloads";
         _downloadsBtn.BadgeCount = activeCount;
@@ -1629,10 +1844,16 @@ public class MainForm : Form
 
     private void RebuildDownloadsList()
     {
+        List<DownloadEntry> snapshot;
+        lock (_downloadsLock)
+        {
+            snapshot = _downloads.ToList();
+        }
+
         _downloadsListPanel.SuspendLayout();
         _downloadsListPanel.Controls.Clear();
 
-        if (_downloads.Count == 0)
+        if (snapshot.Count == 0)
         {
             var emptyLbl = new Label
             {
@@ -1649,7 +1870,7 @@ public class MainForm : Form
             return;
         }
 
-        foreach (var item in _downloads.AsEnumerable().Reverse())
+        foreach (var item in snapshot.AsEnumerable().Reverse())
         {
             var card = new RoundedPanel
             {
@@ -1704,7 +1925,8 @@ public class MainForm : Form
             {
                 var cancelBtn = CreateMiniActionButton("Отмена", 252, 24, 65, () =>
                 {
-                    try { item.Operation?.Cancel(); } catch { }
+                    try { item.Operation?.Cancel(); }
+                    catch (Exception ex) { LogError("DownloadCancel", ex); }
                 });
                 card.Controls.Add(cancelBtn);
 
@@ -1718,13 +1940,11 @@ public class MainForm : Form
             {
                 var openBtn = CreateMiniActionButton("Открыть", 184, 24, 64, () =>
                 {
-                    if (File.Exists(item.FilePath))
-                        Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+                    SafeStartProcess(item.FilePath, requireFile: true);
                 });
                 var folderBtn = CreateMiniActionButton("В папке", 252, 24, 65, () =>
                 {
-                    if (File.Exists(item.FilePath))
-                        Process.Start("explorer.exe", $"/select,\"{item.FilePath}\"");
+                    OpenInExplorer(item.FilePath, selectFile: true);
                 });
                 card.Controls.Add(openBtn);
                 card.Controls.Add(folderBtn);
@@ -1785,7 +2005,10 @@ public class MainForm : Form
             };
             File.AppendAllText(_historyPath, JsonSerializer.Serialize(entry) + "\n", Encoding.UTF8);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("RecordHistory", ex);
+        }
     }
 
     private void SaveSession()
@@ -1810,24 +2033,47 @@ public class MainForm : Form
             };
             File.WriteAllText(_sessionPath, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("SaveSession", ex);
+        }
     }
 
+    // FIX: Восстановление значений по умолчанию и валидация диапазонов при ошибке или повреждении settings.json
     private void LoadSettings()
     {
         try
         {
             if (File.Exists(_settingsPath))
             {
-                var loaded = JsonSerializer.Deserialize<BrowserSettings>(File.ReadAllText(_settingsPath));
-                if (loaded != null)
+                string raw = File.ReadAllText(_settingsPath);
+                if (!string.IsNullOrWhiteSpace(raw))
                 {
-                    _settings = loaded;
-                    return;
+                    var loaded = JsonSerializer.Deserialize<BrowserSettings>(raw);
+                    if (loaded != null)
+                    {
+                        loaded.SearchEngine = string.IsNullOrWhiteSpace(loaded.SearchEngine) ? "duckduckgo" : loaded.SearchEngine;
+                        loaded.SuspendTimeoutSeconds = loaded.SuspendTimeoutSeconds < 0 ? 20 : loaded.SuspendTimeoutSeconds;
+                        loaded.RendererProcessLimit = Math.Clamp(loaded.RendererProcessLimit, 1, 4);
+                        loaded.RamThresholdMb = loaded.RamThresholdMb < 0 ? 650 : loaded.RamThresholdMb;
+                        loaded.ProxyMode = loaded.ProxyMode is "direct" or "proxy" ? loaded.ProxyMode : "direct";
+                        loaded.ProxyPreset = loaded.ProxyPreset is "happ" or "incy" or "custom" ? loaded.ProxyPreset : "happ";
+                        loaded.ProxyRoutingMode = loaded.ProxyRoutingMode is "all" or "exclude" or "include" ? loaded.ProxyRoutingMode : "all";
+                        loaded.ProxyAddress ??= "http://127.0.0.1:10809";
+                        loaded.FallbackProxyAddress ??= "http://127.0.0.1:10809";
+                        loaded.ProxyDomains ??= "";
+                        _settings = loaded;
+                        return;
+                    }
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("LoadSettings", ex);
+        }
+
+        _settings = new BrowserSettings();
         SaveSettings();
     }
 
@@ -1838,24 +2084,41 @@ public class MainForm : Form
             var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_settingsPath, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("SaveSettings", ex);
+        }
     }
 
+    // FIX: Валидация JSON и очистка повреждённых элементов при загрузке links.json
     private void LoadLinksConfig()
     {
         try
         {
             if (File.Exists(_configPath))
             {
-                var loaded = JsonSerializer.Deserialize<BrowserLinksConfig>(File.ReadAllText(_configPath));
-                if (loaded != null)
+                string raw = File.ReadAllText(_configPath);
+                if (!string.IsNullOrWhiteSpace(raw))
                 {
-                    _config = loaded;
-                    return;
+                    var loaded = JsonSerializer.Deserialize<BrowserLinksConfig>(raw);
+                    if (loaded != null)
+                    {
+                        loaded.Bookmarks = (loaded.Bookmarks ?? new List<LinkEntry>())
+                            .Where(b => b != null && !string.IsNullOrWhiteSpace(b.Url))
+                            .ToList();
+                        loaded.SpeedDial = (loaded.SpeedDial ?? new List<LinkEntry>())
+                            .Where(s => s != null && !string.IsNullOrWhiteSpace(s.Url))
+                            .ToList();
+                        _config = loaded;
+                        return;
+                    }
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("LoadLinksConfig", ex);
+        }
 
         _config = new BrowserLinksConfig
         {
@@ -1886,7 +2149,10 @@ public class MainForm : Form
             var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_configPath, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("SaveLinksConfig", ex);
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1991,46 +2257,70 @@ public class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private async Task InitEngineAsync()
+    // FIX: Валидация всех аргументов запуска Chromium перед созданием CoreWebView2Environment (строки 2002-2010)
+    private string BuildValidatedBrowserArguments()
     {
         int procLimit = Math.Clamp(_settings.RendererProcessLimit, 1, 4);
         string proxyArg = BuildProxyArgument();
+        string gpuArg = _settings.LowGpuMode
+            ? "--disable-gpu --disable-gpu-compositing "
+            : "--num-raster-threads=1 --enable-low-end-device-mode --disable-smooth-scrolling ";
+
+        string rawArgs =
+            $"{proxyArg}" +
+            $"--renderer-process-limit={procLimit} " +
+            gpuArg +
+            "--js-flags=\"--max-old-space-size=1024\" " +
+            "--disable-component-update " +
+            "--disable-domain-reliability " +
+            "--no-pings";
+
+        return rawArgs.Replace("\r", "").Replace("\n", "").Replace("\0", "").Trim();
+    }
+
+    private async Task InitEngineAsync()
+    {
         var userData = Path.Combine(_dataDir, "UserData");
         var options = new CoreWebView2EnvironmentOptions
         {
             AreBrowserExtensionsEnabled = true,
-            AdditionalBrowserArguments =
-                $"{proxyArg}" +
-                $"--renderer-process-limit={procLimit} " +
-                (_settings.LowGpuMode ? "--disable-gpu --disable-gpu-compositing " : "--num-raster-threads=1 --enable-low-end-device-mode --disable-smooth-scrolling ") +
-                "--js-flags=\"--max-old-space-size=1024\" " +
-                "--disable-component-update " +
-                "--disable-domain-reliability " +
-                "--no-pings"
+            AdditionalBrowserArguments = BuildValidatedBrowserArguments()
         };
 
         _sharedEnv = await CoreWebView2Environment.CreateAsync(null, userData, options);
 
+        // FIX: Гарантированный последовательный async/await порядок при восстановлении сессии
         bool restored = false;
         if (_settings.RestoreSession && File.Exists(_sessionPath))
         {
             try
             {
-                var session = JsonSerializer.Deserialize<SessionState>(File.ReadAllText(_sessionPath));
-                if (session != null && session.Tabs.Count > 0)
+                string rawSession = await File.ReadAllTextAsync(_sessionPath);
+                var session = JsonSerializer.Deserialize<SessionState>(rawSession);
+                if (session != null && session.Tabs != null && session.Tabs.Count > 0)
                 {
-                    int activeIdx = Math.Clamp(session.ActiveIndex, 0, session.Tabs.Count - 1);
-                    for (int i = 0; i < session.Tabs.Count; i++)
+                    var validTabs = session.Tabs.Where(t => t != null && !string.IsNullOrWhiteSpace(t.Url)).ToList();
+                    if (validTabs.Count > 0)
                     {
-                        var st = session.Tabs[i];
-                        bool isLazy = i != activeIdx;
-                        await AddTabAsync(st.Url, st.KeepAlive, lazyLoad: isLazy, initialTitle: st.Title);
+                        int activeIdx = Math.Clamp(session.ActiveIndex, 0, validTabs.Count - 1);
+                        for (int i = 0; i < validTabs.Count; i++)
+                        {
+                            var st = validTabs[i];
+                            bool isLazy = i != activeIdx;
+                            await AddTabAsync(st.Url, st.KeepAlive, lazyLoad: isLazy, initialTitle: st.Title);
+                        }
+                        if (_tabs.Count > activeIdx)
+                        {
+                            await SwitchTabAsync(_tabs[activeIdx]);
+                            restored = true;
+                        }
                     }
-                    SwitchTab(_tabs[activeIdx]);
-                    restored = true;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogError("InitEngineAsync.RestoreSession", ex);
+            }
         }
 
         if (!restored)
@@ -2073,7 +2363,7 @@ public class MainForm : Form
             return;
         }
 
-        SwitchTab(tab);
+        await SwitchTabAsync(tab);
         await InitializeWebViewForTabAsync(tab, url);
     }
 
@@ -2123,7 +2413,6 @@ public class MainForm : Form
             ");
         }
 
-        // Перехват запросов разрешений (микрофон, камера, геолокация и др.) в фирменный UI
         wv.CoreWebView2.PermissionRequested += (_, e) =>
         {
             string host = e.Uri;
@@ -2146,7 +2435,10 @@ public class MainForm : Form
                 {
                     e.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    LogError("PermissionRequested.SetState", ex);
+                }
                 finally
                 {
                     deferral.Complete();
@@ -2166,9 +2458,13 @@ public class MainForm : Form
                     _blockedRequestsCount++;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogError("WebResourceRequested.AdBlock", ex);
+            }
         };
 
+        // FIX: Потокобезопасное обновление UI загрузок через BeginInvoke и lock
         wv.CoreWebView2.DownloadStarting += (_, e) =>
         {
             e.Handled = true;
@@ -2182,10 +2478,14 @@ public class MainForm : Form
                 State = op.State,
                 Operation = op
             };
-            _downloads.Add(entry);
+            lock (_downloadsLock)
+            {
+                _downloads.Add(entry);
+            }
 
             void SyncDownloadState()
             {
+                if (IsDisposed) return;
                 entry.State = op.State;
                 entry.BytesReceived = (long)op.BytesReceived;
                 entry.TotalBytes = (long)(op.TotalBytesToReceive ?? 0);
@@ -2198,7 +2498,11 @@ public class MainForm : Form
             DateTime lastUiTick = DateTime.MinValue;
             op.BytesReceivedChanged += (_, _) =>
             {
-                if (InvokeRequired) { BeginInvoke(SyncDownloadState); return; }
+                if (InvokeRequired)
+                {
+                    BeginInvoke(SyncDownloadState);
+                    return;
+                }
                 entry.BytesReceived = (long)op.BytesReceived;
                 entry.TotalBytes = (long)(op.TotalBytesToReceive ?? 0);
                 if (op.State != CoreWebView2DownloadState.InProgress)
@@ -2215,7 +2519,11 @@ public class MainForm : Form
 
             op.StateChanged += (_, _) =>
             {
-                if (InvokeRequired) { BeginInvoke(SyncDownloadState); return; }
+                if (InvokeRequired)
+                {
+                    BeginInvoke(SyncDownloadState);
+                    return;
+                }
                 SyncDownloadState();
             };
 
@@ -2225,20 +2533,42 @@ public class MainForm : Form
             _downloadsFlyout.BringToFront();
         };
 
-        foreach (var extRoot in new[] { Path.Combine(AppContext.BaseDirectory, "extensions"), Path.Combine(_dataDir, "extensions") }.Distinct())
+        // FIX: Синхронизация загрузки расширений через SemaphoreSlim и HashSet
+        await _extensionLoadLock.WaitAsync();
+        try
         {
-            if (Directory.Exists(extRoot))
+            foreach (var extRoot in new[] { Path.Combine(AppContext.BaseDirectory, "extensions"), Path.Combine(_dataDir, "extensions") }.Distinct())
             {
+                if (!Directory.Exists(extRoot)) continue;
                 var existing = await wv.CoreWebView2.Profile.GetBrowserExtensionsAsync();
                 foreach (var dir in Directory.GetDirectories(extRoot))
                 {
-                    if (File.Exists(Path.Combine(dir, "manifest.json")) &&
-                        !existing.Any(x => x.Name.Equals(Path.GetFileName(dir), StringComparison.OrdinalIgnoreCase)))
+                    string fullDir = Path.GetFullPath(dir);
+                    if (_loadedExtensionDirs.Contains(fullDir)) continue;
+
+                    if (File.Exists(Path.Combine(fullDir, "manifest.json")) &&
+                        !existing.Any(x => x.Name.Equals(Path.GetFileName(fullDir), StringComparison.OrdinalIgnoreCase)))
                     {
-                        try { await wv.CoreWebView2.Profile.AddBrowserExtensionAsync(dir); } catch { }
+                        try
+                        {
+                            await wv.CoreWebView2.Profile.AddBrowserExtensionAsync(fullDir);
+                            _loadedExtensionDirs.Add(fullDir);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogError($"AddBrowserExtension:{Path.GetFileName(fullDir)}", ex);
+                        }
+                    }
+                    else
+                    {
+                        _loadedExtensionDirs.Add(fullDir);
                     }
                 }
             }
+        }
+        finally
+        {
+            _extensionLoadLock.Release();
         }
 
         wv.CoreWebView2.WebMessageReceived += async (_, e) =>
@@ -2278,9 +2608,25 @@ public class MainForm : Form
                     var payload = JsonSerializer.Deserialize<ProxyPayload>(msg["save_proxy:".Length..]);
                     if (payload != null)
                     {
+                        // FIX: Валидация ProxyAddress и FallbackProxyAddress перед сохранением (строка 2283)
+                        if (payload.ProxyMode == "proxy" && payload.ProxyPreset == "custom" &&
+                            ValidateAndNormalizeProxyAddress(payload.ProxyAddress) == null)
+                        {
+                            MessageBox.Show(this, "Укажите корректный адрес прокси (например, http://127.0.0.1:10809 или socks5://127.0.0.1:10808).", "Некорректный адрес прокси", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(payload.FallbackProxyAddress) &&
+                            ValidateAndNormalizeProxyAddress(payload.FallbackProxyAddress) == null)
+                        {
+                            MessageBox.Show(this, "Укажите корректный резервный адрес прокси или оставьте поле пустым.", "Некорректный резервный прокси", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+
                         _settings.ProxyMode = payload.ProxyMode;
                         _settings.ProxyPreset = payload.ProxyPreset;
                         _settings.ProxyAddress = payload.ProxyAddress.Trim();
+                        _settings.FallbackProxyAddress = payload.FallbackProxyAddress.Trim();
                         _settings.ProxyRoutingMode = payload.ProxyRoutingMode;
                         _settings.ProxyDomains = payload.ProxyDomains;
                         SaveSettings();
@@ -2288,9 +2634,12 @@ public class MainForm : Form
                         if (payload.Restart)
                         {
                             SaveSession();
-                            if (!string.IsNullOrEmpty(Environment.ProcessPath))
-                                Process.Start(new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = true });
-                            Application.Exit();
+                            // FIX: Валидация Environment.ProcessPath перед перезапуском (строка 2292)
+                            if (!string.IsNullOrEmpty(Environment.ProcessPath) &&
+                                SafeStartProcess(Environment.ProcessPath, requireFile: true))
+                            {
+                                Application.Exit();
+                            }
                         }
                     }
                 }
@@ -2302,12 +2651,12 @@ public class MainForm : Form
                 }
                 else if (msg.StartsWith("set_suspend:") && int.TryParse(msg["set_suspend:".Length..], out int sec))
                 {
-                    _settings.SuspendTimeoutSeconds = sec;
+                    _settings.SuspendTimeoutSeconds = Math.Max(0, sec);
                     SaveSettings();
                 }
                 else if (msg.StartsWith("set_ramlimit:") && int.TryParse(msg["set_ramlimit:".Length..], out int ramMb))
                 {
-                    _settings.RamThresholdMb = ramMb;
+                    _settings.RamThresholdMb = Math.Max(0, ramMb);
                     SaveSettings();
                 }
                 else if (msg.StartsWith("set_proclimit:") && int.TryParse(msg["set_proclimit:".Length..], out int lim))
@@ -2381,8 +2730,17 @@ public class MainForm : Form
                             return;
                         }
                         string dest = Path.Combine(_dataDir, "extensions", Path.GetFileName(dlg.SelectedPath));
-                        CopyDirectory(dlg.SelectedPath, dest);
-                        await wv.CoreWebView2.Profile.AddBrowserExtensionAsync(dest);
+                        await _extensionLoadLock.WaitAsync();
+                        try
+                        {
+                            CopyDirectory(dlg.SelectedPath, dest);
+                            await wv.CoreWebView2.Profile.AddBrowserExtensionAsync(dest);
+                            _loadedExtensionDirs.Add(Path.GetFullPath(dest));
+                        }
+                        finally
+                        {
+                            _extensionLoadLock.Release();
+                        }
                         if (tab.Url == "about:settings")
                             await RenderInternalPageAsync(tab, "about:settings");
                     }
@@ -2390,31 +2748,48 @@ public class MainForm : Form
                 else if (msg.StartsWith("remove_ext:"))
                 {
                     string extId = msg["remove_ext:".Length..];
-                    var exts = await wv.CoreWebView2.Profile.GetBrowserExtensionsAsync();
-                    var targetExt = exts.FirstOrDefault(x => x.Id == extId);
-                    if (targetExt != null)
+                    await _extensionLoadLock.WaitAsync();
+                    try
                     {
-                        string extName = targetExt.Name;
-                        await targetExt.RemoveAsync();
-                        string localExtDir = Path.Combine(_dataDir, "extensions", extName);
-                        if (Directory.Exists(localExtDir))
-                            try { Directory.Delete(localExtDir, true); } catch { }
-                        if (tab.Url == "about:settings")
-                            await RenderInternalPageAsync(tab, "about:settings");
+                        var exts = await wv.CoreWebView2.Profile.GetBrowserExtensionsAsync();
+                        var targetExt = exts.FirstOrDefault(x => x.Id == extId);
+                        if (targetExt != null)
+                        {
+                            string extName = targetExt.Name;
+                            await targetExt.RemoveAsync();
+                            string localExtDir = Path.GetFullPath(Path.Combine(_dataDir, "extensions", extName));
+                            _loadedExtensionDirs.Remove(localExtDir);
+                            if (Directory.Exists(localExtDir))
+                            {
+                                try { Directory.Delete(localExtDir, true); }
+                                catch (Exception delEx) { LogError($"RemoveExtensionDir:{extName}", delEx); }
+                            }
+                            if (tab.Url == "about:settings")
+                                await RenderInternalPageAsync(tab, "about:settings");
+                        }
+                    }
+                    finally
+                    {
+                        _extensionLoadLock.Release();
                     }
                 }
                 else if (msg == "open_ext_folder")
                 {
+                    // FIX: Валидация пути директории расширений перед запуском Проводника (строка 2410)
                     string extDir = Path.Combine(_dataDir, "extensions");
                     Directory.CreateDirectory(extDir);
-                    Process.Start("explorer.exe", extDir);
+                    OpenInExplorer(extDir, selectFile: false);
                 }
                 else if (msg == "open_data_folder")
                 {
-                    Process.Start("explorer.exe", _dataDir);
+                    // FIX: Валидация директории профиля перед запуском Проводника (строка 2414)
+                    OpenInExplorer(_dataDir, selectFile: false);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogError("WebMessageReceived", ex);
+            }
         };
 
         wv.CoreWebView2.DocumentTitleChanged += (_, _) =>
@@ -2432,21 +2807,32 @@ public class MainForm : Form
             RecordHistory(tab.Title, tab.Url);
         };
 
+        // FIX: Устранение утечки favicon — старый Image освобождается всегда, даже при ошибке загрузки нового (строки 2435-2450)
         wv.CoreWebView2.FaviconChanged += async (_, _) =>
         {
             if (tab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase)) return;
+
+            var old = tab.Favicon;
+            tab.Favicon = null;
+            old?.Dispose();
+
             try
             {
                 using var stream = await wv.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
                 if (stream != null && stream.Length > 0)
                 {
-                    var old = tab.Favicon;
                     tab.Favicon = Image.FromStream(stream);
-                    old?.Dispose();
-                    header.Invalidate();
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogError("FaviconChanged", ex);
+            }
+            finally
+            {
+                if (!header.IsDisposed)
+                    header.Invalidate();
+            }
         };
 
         wv.CoreWebView2.NewWindowRequested += async (_, e) =>
@@ -2458,13 +2844,29 @@ public class MainForm : Form
         NavigateTo(tab, url);
     }
 
+    // FIX: Валидация путей в CopyDirectory — проверка существования источника и защита от копирования в подпапку (строки 2461-2468)
     private static void CopyDirectory(string sourceDir, string destDir)
     {
-        Directory.CreateDirectory(destDir);
-        foreach (var file in Directory.GetFiles(sourceDir))
-            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
-        foreach (var dir in Directory.GetDirectories(sourceDir))
-            CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+        if (string.IsNullOrWhiteSpace(sourceDir) || string.IsNullOrWhiteSpace(destDir))
+            throw new ArgumentException("Путь источника или назначения не может быть пустым.");
+
+        string fullSource = Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string fullDest = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        if (!Directory.Exists(fullSource))
+            throw new DirectoryNotFoundException($"Исходная директория не найдена: {fullSource}");
+
+        if (fullDest.Equals(fullSource, StringComparison.OrdinalIgnoreCase) ||
+            fullDest.StartsWith(fullSource + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Нельзя копировать директорию саму в себя или в собственную подпапку.");
+        }
+
+        Directory.CreateDirectory(fullDest);
+        foreach (var file in Directory.GetFiles(fullSource))
+            File.Copy(file, Path.Combine(fullDest, Path.GetFileName(file)), true);
+        foreach (var dir in Directory.GetDirectories(fullSource))
+            CopyDirectory(dir, Path.Combine(fullDest, Path.GetFileName(dir)));
     }
 
     private void SyncTabUrlFromEngine(TabItem tab)
@@ -2510,26 +2912,16 @@ public class MainForm : Form
 
     private void SwitchTab(TabItem target)
     {
+        _ = SwitchTabAsync(target);
+    }
+
+    // FIX: Асинхронное переключение вкладки с ожиданием ленивой инициализации без гонок состояний
+    private async Task SwitchTabAsync(TabItem target)
+    {
         if (_splitTab == target) _splitTab = null;
 
         _activeTab = target;
         target.LastActive = DateTime.Now;
-
-        if (target.IsLazyPending)
-        {
-            target.IsLazyPending = false;
-            target.IsSuspended = false;
-            _ = InitializeWebViewForTabAsync(target, target.Url);
-        }
-        else if (target.WebView.CoreWebView2 != null)
-        {
-            if (target.IsSuspended)
-            {
-                target.WebView.CoreWebView2.Resume();
-                target.IsSuspended = false;
-            }
-            target.WebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
-        }
 
         _urlBox.Text = target.Url == "about:newtab" ? "" : target.Url;
 
@@ -2542,6 +2934,22 @@ public class MainForm : Form
         LayoutWebViews();
         if (_downloadsFlyout.Visible) _downloadsFlyout.BringToFront();
         if (_permissionFlyout.Visible) _permissionFlyout.BringToFront();
+
+        if (target.IsLazyPending)
+        {
+            target.IsLazyPending = false;
+            target.IsSuspended = false;
+            await InitializeWebViewForTabAsync(target, target.Url);
+        }
+        else if (target.WebView.CoreWebView2 != null)
+        {
+            if (target.IsSuspended)
+            {
+                target.WebView.CoreWebView2.Resume();
+                target.IsSuspended = false;
+            }
+            target.WebView.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
     }
 
     private void LayoutWebViews()
@@ -2600,7 +3008,10 @@ public class MainForm : Form
 
     private void CloseTab(TabItem tab)
     {
-        if (!string.IsNullOrEmpty(tab.Url) && !tab.Url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        // FIX: Не сохраняем внутренние/служебные страницы (about:*, data:*, javascript:*) в историю закрытых вкладок (строка 2603)
+        if (!string.IsNullOrWhiteSpace(tab.Url) &&
+            (tab.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+             tab.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
         {
             _closedTabs.Push(tab.Url);
             if (_closedTabs.Count > 15)
@@ -2624,9 +3035,28 @@ public class MainForm : Form
         _tabStrip.Controls.Remove(tab.Header);
         _contentPanel.Controls.Remove(tab.WebView);
 
-        tab.Favicon?.Dispose();
-        tab.WebView.Dispose();
-        tab.Header.Dispose();
+        // FIX: Надёжное освобождение ресурсов WebView2 при закрытии вкладки (строки 2627-2628)
+        try
+        {
+            tab.WebView.Visible = false;
+            tab.WebView.CoreWebView2?.Stop();
+        }
+        catch (Exception ex)
+        {
+            LogError("CloseTab.StopWebView", ex);
+        }
+
+        try
+        {
+            tab.Favicon?.Dispose();
+            tab.Favicon = null;
+            tab.WebView.Dispose();
+            tab.Header.Dispose();
+        }
+        catch (Exception ex)
+        {
+            LogError("CloseTab.DisposeResources", ex);
+        }
 
         LayoutTabs();
 
@@ -2695,10 +3125,21 @@ public class MainForm : Form
 
         menu.Items.Add(new ToolStripSeparator());
 
+        // FIX: Обёртка Clipboard.SetText в try-catch на случай блокировки буфера обмена (строка 2701)
         var copyItem = new ToolStripMenuItem("🔗  Копировать ссылку");
         copyItem.Click += (_, _) =>
         {
-            if (!string.IsNullOrEmpty(tab.Url)) Clipboard.SetText(tab.Url);
+            if (!string.IsNullOrEmpty(tab.Url))
+            {
+                try
+                {
+                    Clipboard.SetText(tab.Url);
+                }
+                catch (Exception ex)
+                {
+                    LogError("Clipboard.SetText", ex);
+                }
+            }
         };
         menu.Items.Add(copyItem);
 
@@ -2926,7 +3367,10 @@ public class MainForm : Form
             if (!url.StartsWith("http://") && !url.StartsWith("https://"))
                 url = "https://" + url;
 
-            string title = string.IsNullOrWhiteSpace(txtTitle.Text) ? new Uri(url).Host : txtTitle.Text.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed))
+                return null;
+
+            string title = string.IsNullOrWhiteSpace(txtTitle.Text) ? parsed.Host : txtTitle.Text.Trim();
             return new LinkEntry { Title = title, Url = url };
         }
         return null;
@@ -2953,16 +3397,18 @@ public class MainForm : Form
         UpdateRamCounter();
     }
 
-    private readonly HashSet<int> _ecoAppliedPids = new();
-
+    // FIX: Периодическая очистка _ecoAppliedPids от завершившихся процессов рендерера
     private void ApplyEcoQoSToRenderers()
     {
-        if (!_settings.EcoMode || _sharedEnv == null) return;
+        if (_sharedEnv == null) return;
         try
         {
+            var activePids = new HashSet<int>();
             foreach (var info in _sharedEnv.GetProcessInfos())
             {
-                if (info.Kind == CoreWebView2ProcessKind.Gpu || _ecoAppliedPids.Contains(info.ProcessId))
+                activePids.Add(info.ProcessId);
+
+                if (!_settings.EcoMode || info.Kind == CoreWebView2ProcessKind.Gpu || _ecoAppliedPids.Contains(info.ProcessId))
                     continue;
 
                 using var p = Process.GetProcessById(info.ProcessId);
@@ -2975,8 +3421,13 @@ public class MainForm : Form
                 SetProcessInformation(p.Handle, 4, ref state, (uint)Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>());
                 _ecoAppliedPids.Add(info.ProcessId);
             }
+
+            _ecoAppliedPids.RemoveWhere(pid => !activePids.Contains(pid));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("ApplyEcoQoSToRenderers", ex);
+        }
     }
 
     private async Task OnMaintenanceTickAsync()
@@ -2985,16 +3436,19 @@ public class MainForm : Form
         ApplyEcoQoSToRenderers();
 
         bool dlChanged = false;
-        foreach (var d in _downloads)
+        lock (_downloadsLock)
         {
-            if (d.State == CoreWebView2DownloadState.InProgress && d.Operation != null &&
-                d.Operation.State != CoreWebView2DownloadState.InProgress)
+            foreach (var d in _downloads)
             {
-                d.State = d.Operation.State;
-                d.BytesReceived = (long)d.Operation.BytesReceived;
-                if (d.State == CoreWebView2DownloadState.Interrupted)
-                    d.InterruptReason = d.Operation.InterruptReason.ToString();
-                dlChanged = true;
+                if (d.State == CoreWebView2DownloadState.InProgress && d.Operation != null &&
+                    d.Operation.State != CoreWebView2DownloadState.InProgress)
+                {
+                    d.State = d.Operation.State;
+                    d.BytesReceived = (long)d.Operation.BytesReceived;
+                    if (d.State == CoreWebView2DownloadState.Interrupted)
+                        d.InterruptReason = d.Operation.InterruptReason.ToString();
+                    dlChanged = true;
+                }
             }
         }
         if (dlChanged)
@@ -3073,7 +3527,14 @@ public class MainForm : Form
                         using var p = Process.GetProcessById(info.ProcessId);
                         totalBytes += GetTaskManagerMemoryBytes(p);
                     }
-                    catch { }
+                    catch (ArgumentException)
+                    {
+                        // Процесс успел завершиться между опросами — штатная ситуация
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError($"UpdateRamCounter.Pid:{info.ProcessId}", ex);
+                    }
                 }
             }
 
@@ -3084,7 +3545,11 @@ public class MainForm : Form
                 : (mb < 850 ? Color.FromArgb(240, 195, 90) : Color.FromArgb(240, 110, 110));
             return mb;
         }
-        catch { return 0; }
+        catch (Exception ex)
+        {
+            LogError("UpdateRamCounter", ex);
+            return 0;
+        }
     }
 
     private string GetSearchUrlPrefix() => _settings.SearchEngine switch
@@ -3131,7 +3596,8 @@ public class MainForm : Form
             tab.Favicon = null;
             tab.Header.Invalidate();
             if (_activeTab == tab) _urlBox.Text = "";
-            tab.WebView.NavigateToString(GetNewTabHtml());
+            if (tab.WebView.CoreWebView2 != null)
+                tab.WebView.NavigateToString(GetNewTabHtml());
             return;
         }
 
@@ -3147,10 +3613,19 @@ public class MainForm : Form
         if (_activeTab == tab)
             _urlBox.Text = input;
 
+        // FIX: Явная проверка CoreWebView2 != null и корректности URI перед навигацией (строка 3151)
         if (tab.WebView.CoreWebView2 != null)
+        {
             tab.WebView.CoreWebView2.Navigate(input);
+        }
+        else if (Uri.TryCreate(input, UriKind.Absolute, out var targetUri))
+        {
+            tab.WebView.Source = targetUri;
+        }
         else
-            tab.WebView.Source = new Uri(input);
+        {
+            LogError("NavigateTo", new UriFormatException($"Не удалось разобрать URL для навигации: {input}"));
+        }
     }
 
     private string GetNewTabHtml()
@@ -3248,8 +3723,12 @@ public class MainForm : Form
                 var lines = File.ReadLines(_historyPath).Reverse().Take(250);
                 foreach (var line in lines)
                 {
-                    var item = JsonSerializer.Deserialize<HistoryEntry>(line);
-                    if (item == null) continue;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    HistoryEntry? item = null;
+                    try { item = JsonSerializer.Deserialize<HistoryEntry>(line); }
+                    catch (Exception lineEx) { LogError("GetHistoryHtml.ParseLine", lineEx); }
+
+                    if (item == null || string.IsNullOrWhiteSpace(item.Url)) continue;
                     string safeTitle = WebUtility.HtmlEncode(item.Title);
                     string safeUrl = WebUtility.HtmlEncode(item.Url);
                     string safeTime = WebUtility.HtmlEncode(item.Time);
@@ -3264,7 +3743,10 @@ public class MainForm : Form
                     """);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogError("GetHistoryHtml", ex);
+            }
         }
 
         if (itemsHtml.Length == 0)
@@ -3354,12 +3836,14 @@ public class MainForm : Form
 
         string proxyPanelDisplay = _settings.ProxyMode == "proxy" ? "block" : "none";
         string customAddrDisplay = _settings.ProxyPreset == "custom" ? "inline-block" : "none";
+        string fallbackAddrDisplay = _settings.ProxyPreset != "custom" ? "flex" : "none";
         string domainsBoxDisplay = _settings.ProxyRoutingMode == "all" ? "none" : "block";
         string domainsLabel = _settings.ProxyRoutingMode == "include"
             ? "Сайты, которые пойдут ЧЕРЕЗ ВПН (остальные — напрямую):"
             : "Сайты-исключения, которые пойдут НАПРЯМУЮ (остальные — через ВПН):";
 
-        string safeProxyAddr = WebUtility.HtmlEncode(_settings.ProxyAddress ?? "socks5://127.0.0.1:10808");
+        string safeProxyAddr = WebUtility.HtmlEncode(_settings.ProxyAddress ?? "http://127.0.0.1:10809");
+        string safeFallbackAddr = WebUtility.HtmlEncode(_settings.FallbackProxyAddress ?? "http://127.0.0.1:10809");
         string safeProxyDomains = WebUtility.HtmlEncode(_settings.ProxyDomains ?? "");
 
         string adChecked = _settings.AdBlockEnabled ? "checked" : "";
@@ -3395,7 +3879,10 @@ public class MainForm : Form
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogError("GetSettingsHtmlAsync.Extensions", ex);
+        }
 
         return $$"""
         <!DOCTYPE html>
@@ -3473,7 +3960,7 @@ public class MainForm : Form
                 <div class="row">
                   <div>
                     <div class="title">Клиент прокси</div>
-                    <div class="desc">Для Happ и Incy порт определяется автоматически</div>
+                    <div class="desc">Для Happ и Incy порт определяется автоматически из системы</div>
                   </div>
                   <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
                     <select id="proxyPreset" onchange="onPresetChange()">
@@ -3483,6 +3970,14 @@ public class MainForm : Form
                     </select>
                     <input id="proxyAddress" class="txt" style="display:{{customAddrDisplay}}; width:195px;" type="text" value="{{safeProxyAddr}}" placeholder="http://127.0.0.1:10809">
                   </div>
+                </div>
+
+                <div id="fallbackRow" class="row" style="display:{{fallbackAddrDisplay}};">
+                  <div>
+                    <div class="title">Резервный локальный адрес (Fallback)</div>
+                    <div class="desc">Используется, если клиент не прописал системный прокси в Windows</div>
+                  </div>
+                  <input id="fallbackProxyAddress" class="txt" style="width:205px;" type="text" value="{{safeFallbackAddr}}" placeholder="http://127.0.0.1:10809">
                 </div>
 
                 <div class="row">
@@ -3651,7 +4146,9 @@ public class MainForm : Form
             function onPresetChange() {
               const p = document.getElementById('proxyPreset').value;
               const addr = document.getElementById('proxyAddress');
+              const fbRow = document.getElementById('fallbackRow');
               addr.style.display = p === 'custom' ? 'inline-block' : 'none';
+              fbRow.style.display = p !== 'custom' ? 'flex' : 'none';
               applyProxySettings(false);
             }
 
@@ -3671,6 +4168,7 @@ public class MainForm : Form
                 ProxyMode: document.getElementById('proxyMode').value,
                 ProxyPreset: document.getElementById('proxyPreset').value,
                 ProxyAddress: document.getElementById('proxyAddress').value,
+                FallbackProxyAddress: document.getElementById('fallbackProxyAddress').value,
                 ProxyRoutingMode: document.getElementById('proxyRouting').value,
                 ProxyDomains: document.getElementById('proxyDomains').value,
                 Restart: restart

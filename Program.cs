@@ -493,7 +493,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.13.0";
+    public const string CurrentVersion = "1.14.0";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -678,9 +678,39 @@ public class MainForm : Form
             _ => Color.FromArgb(99, 112, 245)
         };
         AccentColor = accent;
-        // Обновляем цвет кнопок и других элементов
-        _updateBtn.NormalBackColor = accent;
-        _updateBtn.BorderColor = accent;
+        // Применяем цвет ко всем элементам
+        if (_updateBtn != null)
+        {
+            _updateBtn.NormalBackColor = accent;
+            _updateBtn.BorderColor = accent;
+        }
+        if (_tabSearchBox != null)
+        {
+            _tabSearchBox.BackColor = accent;
+        }
+        // Обновляем кнопки в интерфейсе
+        foreach (Control c in Controls)
+        {
+            if (c is RoundedButton btn)
+            {
+                btn.NormalBackColor = accent;
+                btn.BorderColor = accent;
+                btn.Invalidate();
+            }
+        }
+        Invalidate();
+    }
+
+    private void ApplyFontSize(int size)
+    {
+        // Применяем размер шрифта к основным элементам
+        Font uiFont = new Font("Segoe UI", size);
+        _urlBox.Font = uiFont;
+        foreach (Control c in Controls)
+        {
+            if (c is Label label)
+                label.Font = uiFont;
+        }
         Invalidate();
     }
 
@@ -925,24 +955,8 @@ public class MainForm : Form
         };
         privateBtn.MouseEnter += (_, _) => privateBtn.ForeColor = TextPrimary;
         privateBtn.MouseLeave += (_, _) => privateBtn.ForeColor = TextMuted;
-        privateBtn.Click += (_, _) => TogglePrivateMode();
+        privateBtn.Click += (_, _) => ShowPrivateModeWindow();
         _privateBtn = privateBtn;
-
-        var transcribeBtn = new RoundedButton
-        {
-            IconName = "plus",
-            Dock = DockStyle.Right,
-            Width = 32,
-            CornerRadius = 9,
-            ParentBgColor = BgToolbar,
-            NormalBackColor = BgToolbar,
-            HoverBackColor = BgTabHover,
-            PressedBackColor = BgTabActive,
-            ForeColor = TextMuted
-        };
-        transcribeBtn.MouseEnter += (_, _) => transcribeBtn.ForeColor = TextPrimary;
-        transcribeBtn.MouseLeave += (_, _) => transcribeBtn.ForeColor = TextMuted;
-        transcribeBtn.Click += (_, _) => TranscribeCurrentVideo();
 
         _historyBtn = new RoundedButton
         {
@@ -1041,14 +1055,42 @@ public class MainForm : Form
         navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(privateBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
-        navBar.Controls.Add(transcribeBtn);
-        navBar.Controls.Add(CreateSpacerRight(2));
-        navBar.Controls.Add(transcribeBtn);
-        navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(_historyBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(_downloadsBtn);
         navBar.Controls.Add(_ramLabel);
+
+        // NEW: Вертикальная панель кнопок справа сверху
+        var sidePanel = new RoundedPanel
+        {
+            Width = 48,
+            Dock = DockStyle.Right,
+            CornerRadius = 12,
+            FillColor = BgToolbar,
+            BorderColor = BorderSubtle,
+            OuterBgColor = BgWindow,
+            Padding = new Padding(8, 8, 8, 8)
+        };
+        var sideLayout = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = BgToolbar
+        };
+        var settingsBtn = new RoundedButton { IconName = "settings", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        settingsBtn.Click += async (_, _) => await OpenInternalPageAsync("about:settings");
+        var historyBtn = new RoundedButton { IconName = "arrow_left", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        historyBtn.Click += async (_, _) => await OpenInternalPageAsync("about:history");
+        var downloadsBtn = new RoundedButton { IconName = "download", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        downloadsBtn.Click += (_, _) => ToggleDownloadsFlyout();
+        var privateBtnSide = new RoundedButton { IconName = "shield", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        privateBtnSide.Click += (_, _) => ShowPrivateModeWindow();
+        sideLayout.Controls.Add(settingsBtn);
+        sideLayout.Controls.Add(historyBtn);
+        sideLayout.Controls.Add(downloadsBtn);
+        sideLayout.Controls.Add(privateBtnSide);
+        sidePanel.Controls.Add(sideLayout);
 
         _bookmarkBar = new Panel
         {
@@ -1066,6 +1108,7 @@ public class MainForm : Form
         RebuildBookmarksBar();
 
         _contentPanel = new Panel { Dock = DockStyle.Fill, BackColor = BgWindow };
+        _contentPanel.Controls.Add(sidePanel);
         _contentPanel.Resize += (_, _) =>
         {
             LayoutWebViews();
@@ -1396,52 +1439,53 @@ public class MainForm : Form
         _tabSearchResults.ResumeLayout();
     }
 
-    // NEW: Переключение приватного режима
-    private void TogglePrivateMode()
+    // NEW: Удалена функция расшифровки видео (отключена по запросу)
+
+    // NEW: Приватный режим как отдельное окно
+    private void ShowPrivateModeWindow()
     {
-        _isPrivateMode = !_isPrivateMode;
-        _settings.PrivateMode = _isPrivateMode;
-        SaveSettings();
-        
-        if (_isPrivateMode)
+        var form = new Form
         {
-            Text = "LiteBrowser 🔒";
-            if (_privateBtn != null) _privateBtn.ForeColor = AccentColor;
-            MessageBox.Show(this, "Приватный режим включён. История и кэш не сохраняются.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        else
-        {
-            Text = "LiteBrowser";
-            if (_privateBtn != null) _privateBtn.ForeColor = TextMuted;
-            MessageBox.Show(this, "Приватный режим отключён.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-    }
+            Text = "Приватный режим — LiteBrowser",
+            Width = 450,
+            Height = 300,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = BgWindow,
+            ForeColor = TextPrimary,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false
+        };
 
-    // NEW: Расшифровка видео через AssemblyAI
-    private async Task TranscribeCurrentVideo()
-    {
-        if (string.IsNullOrWhiteSpace(_settings.AssemblyAIKey))
+        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20) };
+        var title = new Label { Text = "🔒 Приватный режим", Font = new Font("Segoe UI Semibold", 14), Dock = DockStyle.Top, Height = 40 };
+        var desc = new Label { Text = "При включённом приватном режиме:\n• История посещений не сохраняется\n• Кэш не сохраняется\n• Куки не сохраняются после закрытия\n• Вкладки не восстанавливаются после перезапуска", Dock = DockStyle.Top, Height = 100, ForeColor = TextMuted };
+        var toggle = new CheckBox { Text = "Включить приватный режим", Dock = DockStyle.Top, Height = 30, Checked = _isPrivateMode };
+        toggle.CheckedChanged += (_, _) =>
         {
-            MessageBox.Show(this, "Настройте API ключ AssemblyAI в настройках (бесплатно 60 мин/месяц).", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            await OpenInternalPageAsync("about:settings");
-            return;
-        }
+            _isPrivateMode = toggle.Checked;
+            _settings.PrivateMode = _isPrivateMode;
+            SaveSettings();
+            if (_isPrivateMode)
+            {
+                Text = "LiteBrowser 🔒";
+                if (_privateBtn != null) _privateBtn.ForeColor = AccentColor;
+            }
+            else
+            {
+                Text = "LiteBrowser";
+                if (_privateBtn != null) _privateBtn.ForeColor = TextMuted;
+            }
+        };
+        var okBtn = new Button { Text = "Закрыть", Dock = DockStyle.Bottom, Height = 35, DialogResult = DialogResult.OK };
+        okBtn.Click += (_, _) => form.Close();
 
-        if (_activeTab?.WebView.CoreWebView2 == null)
-        {
-            MessageBox.Show(this, "Нет активной вкладки.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        string url = _activeTab.WebView.CoreWebView2.Source ?? "";
-        if (string.IsNullOrWhiteSpace(url) || url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
-        {
-            MessageBox.Show(this, "Откройте страницу с видео для расшифровки.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        // TODO: Реализовать отправку на AssemblyAI API
-        MessageBox.Show(this, $"Расшифровка видео: {url}\n\nФункция в разработке. API ключ настроен.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        panel.Controls.Add(title);
+        panel.Controls.Add(desc);
+        panel.Controls.Add(toggle);
+        panel.Controls.Add(okBtn);
+        form.Controls.Add(panel);
+        form.ShowDialog(this);
     }
 
     private void ResolvePermissionPrompt(bool allow, bool saveChoice)
@@ -2906,6 +2950,7 @@ public class MainForm : Form
                 else if (msg.StartsWith("set_fontsize:") && int.TryParse(msg["set_fontsize:".Length..], out int fs))
                 {
                     _settings.FontSize = fs;
+                    ApplyFontSize(fs);
                     SaveSettings();
                 }
                 else if (msg.StartsWith("set_assemblykey:"))
@@ -4201,7 +4246,6 @@ public class MainForm : Form
             <div class="nav-item" data-section="interface" onclick="showSection('interface')">🎨 Интерфейс</div>
             <div class="nav-item" data-section="extensions" onclick="showSection('extensions')">🧩 Расширения</div>
             <div class="nav-item" data-section="data" onclick="showSection('data')">💾 Данные</div>
-            <div class="nav-item" data-section="transcribe" onclick="showSection('transcribe')">📝 Расшифровка</div>
           </div>
 
           <div class="content">
@@ -4471,28 +4515,6 @@ public class MainForm : Form
                     <div class="desc">Освобождает место на диске без выхода из аккаунтов</div>
                   </div>
                   <button class="btn" onclick="window.chrome.webview.postMessage('clear_cache')">Очистить кэш</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Расшифровка видео -->
-            <div id="section-transcribe" class="section">
-              <h1>Расшифровка видео</h1>
-              <div class="card">
-                <h2>AssemblyAI (бесплатно 60 мин/месяц)</h2>
-                <div class="row">
-                  <div>
-                    <div class="title">API ключ</div>
-                    <div class="desc">Получить бесплатный ключ на assemblyai.com — 60 минут/месяц бесплатно</div>
-                  </div>
-                  <input id="assemblyKey" class="txt" type="text" value="{{safeAssemblyKey}}" placeholder="Ваш API ключ">
-                </div>
-                <div class="row">
-                  <div>
-                    <div class="title">Как получить ключ</div>
-                    <div class="desc">1. Зарегистрируйтесь на assemblyai.com (бесплатно)<br>2. Скопируйте API ключ из личного кабинета<br>3. Вставьте сюда</div>
-                  </div>
-                  <button class="btn primary" onclick="saveAssemblyKey()">Сохранить</button>
                 </div>
               </div>
             </div>

@@ -430,6 +430,9 @@ public class BrowserSettings
     public int FontSize { get; set; } = 14;
     public bool DarkMode { get; set; } = true;
     public bool PrivateMode { get; set; } = false;
+    
+    // NEW: Расшифровка видео
+    public string AssemblyAIKey { get; set; } = "";
 }
 
 public class ProxyPayload
@@ -490,7 +493,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.12.0";
+    public const string CurrentVersion = "1.13.0";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -923,6 +926,23 @@ public class MainForm : Form
         privateBtn.MouseEnter += (_, _) => privateBtn.ForeColor = TextPrimary;
         privateBtn.MouseLeave += (_, _) => privateBtn.ForeColor = TextMuted;
         privateBtn.Click += (_, _) => TogglePrivateMode();
+        _privateBtn = privateBtn;
+
+        var transcribeBtn = new RoundedButton
+        {
+            IconName = "plus",
+            Dock = DockStyle.Right,
+            Width = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
+            ForeColor = TextMuted
+        };
+        transcribeBtn.MouseEnter += (_, _) => transcribeBtn.ForeColor = TextPrimary;
+        transcribeBtn.MouseLeave += (_, _) => transcribeBtn.ForeColor = TextMuted;
+        transcribeBtn.Click += (_, _) => TranscribeCurrentVideo();
 
         _historyBtn = new RoundedButton
         {
@@ -1020,6 +1040,10 @@ public class MainForm : Form
         navBar.Controls.Add(_settingsBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(privateBtn);
+        navBar.Controls.Add(CreateSpacerRight(2));
+        navBar.Controls.Add(transcribeBtn);
+        navBar.Controls.Add(CreateSpacerRight(2));
+        navBar.Controls.Add(transcribeBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
         navBar.Controls.Add(_historyBtn);
         navBar.Controls.Add(CreateSpacerRight(2));
@@ -1391,6 +1415,33 @@ public class MainForm : Form
             if (_privateBtn != null) _privateBtn.ForeColor = TextMuted;
             MessageBox.Show(this, "Приватный режим отключён.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
+    }
+
+    // NEW: Расшифровка видео через AssemblyAI
+    private async Task TranscribeCurrentVideo()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.AssemblyAIKey))
+        {
+            MessageBox.Show(this, "Настройте API ключ AssemblyAI в настройках (бесплатно 60 мин/месяц).", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            await OpenInternalPageAsync("about:settings");
+            return;
+        }
+
+        if (_activeTab?.WebView.CoreWebView2 == null)
+        {
+            MessageBox.Show(this, "Нет активной вкладки.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string url = _activeTab.WebView.CoreWebView2.Source ?? "";
+        if (string.IsNullOrWhiteSpace(url) || url.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "Откройте страницу с видео для расшифровки.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        // TODO: Реализовать отправку на AssemblyAI API
+        MessageBox.Show(this, $"Расшифровка видео: {url}\n\nФункция в разработке. API ключ настроен.", "Расшифровка видео", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void ResolvePermissionPrompt(bool allow, bool saveChoice)
@@ -2857,6 +2908,12 @@ public class MainForm : Form
                     _settings.FontSize = fs;
                     SaveSettings();
                 }
+                else if (msg.StartsWith("set_assemblykey:"))
+                {
+                    _settings.AssemblyAIKey = Uri.UnescapeDataString(msg["set_assemblykey:".Length..]);
+                    SaveSettings();
+                    MessageBox.Show(this, "API ключ AssemblyAI сохранён.", "Настройки", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
                 else if (msg == "reset_permissions")
                 {
                     _savedPermissions.Clear();
@@ -4019,6 +4076,7 @@ public class MainForm : Form
         string sesChecked = _settings.RestoreSession ? "checked" : "";
         string bmChecked = _settings.ShowBookmarksBar ? "checked" : "";
         string safeDataDir = WebUtility.HtmlEncode(_dataDir);
+        string safeAssemblyKey = WebUtility.HtmlEncode(_settings.AssemblyAIKey ?? "");
 
         var extListHtml = new StringBuilder();
         try
@@ -4143,6 +4201,7 @@ public class MainForm : Form
             <div class="nav-item" data-section="interface" onclick="showSection('interface')">🎨 Интерфейс</div>
             <div class="nav-item" data-section="extensions" onclick="showSection('extensions')">🧩 Расширения</div>
             <div class="nav-item" data-section="data" onclick="showSection('data')">💾 Данные</div>
+            <div class="nav-item" data-section="transcribe" onclick="showSection('transcribe')">📝 Расшифровка</div>
           </div>
 
           <div class="content">
@@ -4415,6 +4474,28 @@ public class MainForm : Form
                 </div>
               </div>
             </div>
+
+            <!-- Расшифровка видео -->
+            <div id="section-transcribe" class="section">
+              <h1>Расшифровка видео</h1>
+              <div class="card">
+                <h2>AssemblyAI (бесплатно 60 мин/месяц)</h2>
+                <div class="row">
+                  <div>
+                    <div class="title">API ключ</div>
+                    <div class="desc">Получить бесплатный ключ на assemblyai.com — 60 минут/месяц бесплатно</div>
+                  </div>
+                  <input id="assemblyKey" class="txt" type="text" value="{{safeAssemblyKey}}" placeholder="Ваш API ключ">
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">Как получить ключ</div>
+                    <div class="desc">1. Зарегистрируйтесь на assemblyai.com (бесплатно)<br>2. Скопируйте API ключ из личного кабинета<br>3. Вставьте сюда</div>
+                  </div>
+                  <button class="btn primary" onclick="saveAssemblyKey()">Сохранить</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <script>
@@ -4456,6 +4537,11 @@ public class MainForm : Form
                 Restart: restart
               };
               window.chrome.webview.postMessage('save_proxy:' + JSON.stringify(data));
+            }
+
+            function saveAssemblyKey() {
+              const key = document.getElementById('assemblyKey').value.trim();
+              window.chrome.webview.postMessage('set_assemblykey:' + encodeURIComponent(key));
             }
           </script>
         </body>

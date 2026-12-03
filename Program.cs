@@ -243,6 +243,25 @@ public static class VectorIcons
                 g.DrawLine(pen, cx - 4.0f, cy - 4.0f, cx + 4.0f, cy + 4.0f);
                 g.DrawLine(pen, cx + 4.0f, cy - 4.0f, cx - 4.0f, cy + 4.0f);
                 break;
+
+            case "menu":
+                // Три горизонтальные линии (гамбургер-меню)
+                g.DrawLine(pen, cx - 5.0f, cy - 3.5f, cx + 5.0f, cy - 3.5f);
+                g.DrawLine(pen, cx - 5.0f, cy, cx + 5.0f, cy);
+                g.DrawLine(pen, cx - 5.0f, cy + 3.5f, cx + 5.0f, cy + 3.5f);
+                break;
+
+            case "pin":
+                // Булавка для закрепления
+                g.DrawLine(pen, cx, cy - 5.5f, cx, cy + 2.0f);
+                g.DrawEllipse(pen, cx - 2.5f, cy - 5.5f, 5.0f, 5.0f);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(cx - 3.5f, cy + 2.0f),
+                    new PointF(cx + 3.5f, cy + 2.0f),
+                    new PointF(cx, cy + 5.5f)
+                });
+                break;
         }
     }
 }
@@ -433,6 +452,9 @@ public class BrowserSettings
     
     // NEW: Расшифровка видео
     public string AssemblyAIKey { get; set; } = "";
+    
+    // NEW: Закреплённые кнопки меню
+    public List<string> PinnedMenuItems { get; set; } = new() { "settings", "downloads" };
 }
 
 public class ProxyPayload
@@ -493,7 +515,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.1";
+    public const string CurrentVersion = "1.14.2";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -1059,7 +1081,7 @@ public class MainForm : Form
         // NEW: Кнопка меню (стрелочка) вместо вертикальной панели
         var menuToggleBtn = new RoundedButton
         {
-            IconName = "plus",
+            IconName = "menu",
             Dock = DockStyle.Right,
             Width = 32,
             Height = 32,
@@ -1095,17 +1117,62 @@ public class MainForm : Form
         };
         var menuSettingsBtn = new RoundedButton { IconName = "settings", Text = "Настройки", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
         menuSettingsBtn.Click += async (_, _) => { _menuFlyout.Visible = false; await OpenInternalPageAsync("about:settings"); };
-        var menuHistoryBtn = new RoundedButton { IconName = "arrow_left", Text = "История", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        var menuHistoryBtn = new RoundedButton { IconName = "history", Text = "История", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
         menuHistoryBtn.Click += async (_, _) => { _menuFlyout.Visible = false; await OpenInternalPageAsync("about:history"); };
-        var menuDownloadsBtn = new RoundedButton { IconName = "download", Text = "Загрузки", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        var menuDownloadsBtn = new RoundedButton { IconName = "downloads", Text = "Загрузки", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
         menuDownloadsBtn.Click += (_, _) => { _menuFlyout.Visible = false; ToggleDownloadsFlyout(); };
         var menuPrivateBtn = new RoundedButton { IconName = "shield", Text = "Приватный режим", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
         menuPrivateBtn.Click += (_, _) => { _menuFlyout.Visible = false; ShowPrivateModeWindow(); };
-        menuLayout.Controls.Add(menuSettingsBtn);
-        menuLayout.Controls.Add(menuHistoryBtn);
-        menuLayout.Controls.Add(menuDownloadsBtn);
-        menuLayout.Controls.Add(menuPrivateBtn);
+        
+        // NEW: Кнопки закрепления для каждого пункта меню
+        var settingsPinBtn = new RoundedButton { IconName = "pin", Width = 24, Height = 24, CornerRadius = 6, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        var historyPinBtn = new RoundedButton { IconName = "pin", Width = 24, Height = 24, CornerRadius = 6, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        var downloadsPinBtn = new RoundedButton { IconName = "pin", Width = 24, Height = 24, CornerRadius = 6, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        var privatePinBtn = new RoundedButton { IconName = "pin", Width = 24, Height = 24, CornerRadius = 6, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextMuted };
+        
+        // По умолчанию закреплены Настройки и Загрузки
+        settingsPinBtn.ForeColor = AccentColor;
+        downloadsPinBtn.ForeColor = AccentColor;
+        
+        // Обработчики для кнопок закрепления
+        settingsPinBtn.Click += (_, _) => TogglePin("settings");
+        historyPinBtn.Click += (_, _) => TogglePin("history");
+        downloadsPinBtn.Click += (_, _) => TogglePin("downloads");
+        privatePinBtn.Click += (_, _) => TogglePin("private");
+        
+        // Создаём панели для каждой кнопки с пином
+        var settingsPanel = new Panel { Width = 188, Height = 36, BackColor = Color.FromArgb(26, 27, 32) };
+        settingsPanel.Controls.Add(menuSettingsBtn);
+        settingsPanel.Controls.Add(settingsPinBtn);
+        settingsPinBtn.Dock = DockStyle.Right;
+        menuSettingsBtn.Dock = DockStyle.Fill;
+        
+        var historyPanel = new Panel { Width = 188, Height = 36, BackColor = Color.FromArgb(26, 27, 32) };
+        historyPanel.Controls.Add(menuHistoryBtn);
+        historyPanel.Controls.Add(historyPinBtn);
+        historyPinBtn.Dock = DockStyle.Right;
+        menuHistoryBtn.Dock = DockStyle.Fill;
+        
+        var downloadsPanel = new Panel { Width = 188, Height = 36, BackColor = Color.FromArgb(26, 27, 32) };
+        downloadsPanel.Controls.Add(menuDownloadsBtn);
+        downloadsPanel.Controls.Add(downloadsPinBtn);
+        downloadsPinBtn.Dock = DockStyle.Right;
+        menuDownloadsBtn.Dock = DockStyle.Fill;
+        
+        var privatePanel = new Panel { Width = 188, Height = 36, BackColor = Color.FromArgb(26, 27, 32) };
+        privatePanel.Controls.Add(menuPrivateBtn);
+        privatePanel.Controls.Add(privatePinBtn);
+        privatePinBtn.Dock = DockStyle.Right;
+        menuPrivateBtn.Dock = DockStyle.Fill;
+        
+        menuLayout.Controls.Add(settingsPanel);
+        menuLayout.Controls.Add(historyPanel);
+        menuLayout.Controls.Add(downloadsPanel);
+        menuLayout.Controls.Add(privatePanel);
         _menuFlyout.Controls.Add(menuLayout);
+        
+        // Обновить цвета кнопок закрепления при инициализации
+        UpdateMenuPinColors();
 
         _bookmarkBar = new Panel
         {
@@ -2102,6 +2169,53 @@ public class MainForm : Form
             PositionMenuFlyout();
             _menuFlyout.BringToFront();
         }
+    }
+
+    // NEW: Закрепление/открепление кнопок меню
+    private void TogglePin(string itemName)
+    {
+        if (_settings.PinnedMenuItems.Contains(itemName))
+        {
+            _settings.PinnedMenuItems.Remove(itemName);
+        }
+        else
+        {
+            _settings.PinnedMenuItems.Add(itemName);
+        }
+        SaveSettings();
+        // Обновить цвет кнопок закрепления
+        UpdateMenuPinColors();
+    }
+
+    // NEW: Обновление цветов кнопок закрепления
+    private void UpdateMenuPinColors()
+    {
+        foreach (Control panel in _menuFlyout.Controls[0].Controls)
+        {
+            if (panel is Panel p && p.Controls.Count >= 2)
+            {
+                var pinBtn = p.Controls[1] as RoundedButton;
+                var mainBtn = p.Controls[0] as RoundedButton;
+                if (pinBtn != null && mainBtn != null)
+                {
+                    string itemName = GetMenuItemName(mainBtn.Text);
+                    pinBtn.ForeColor = _settings.PinnedMenuItems.Contains(itemName) ? AccentColor : TextMuted;
+                }
+            }
+        }
+    }
+
+    // NEW: Получение имени пункта меню
+    private string GetMenuItemName(string text)
+    {
+        return text switch
+        {
+            "Настройки" => "settings",
+            "История" => "history",
+            "Загрузки" => "downloads",
+            "Приватный режим" => "private",
+            _ => ""
+        };
     }
 
     private void UpdateDownloadsButtonIndicator()

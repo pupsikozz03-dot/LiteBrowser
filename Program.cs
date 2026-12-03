@@ -493,7 +493,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.0";
+    public const string CurrentVersion = "1.14.1";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -608,6 +608,9 @@ public class MainForm : Form
     private readonly TextBox _tabSearchBox;
     private readonly FlowLayoutPanel _tabSearchResults;
     private bool _isPrivateMode;
+
+    // NEW: Меню
+    private readonly RoundedPanel _menuFlyout;
 
     // FIX: Синхронизация загрузки расширений, чтобы избежать гонок при инициализации нескольких вкладок
     private readonly SemaphoreSlim _extensionLoadLock = new(1, 1);
@@ -1051,46 +1054,58 @@ public class MainForm : Form
         navBar.Controls.Add(CreateSpacerRight(8));
         navBar.Controls.Add(_updateBtn);
         navBar.Controls.Add(CreateSpacerRight(6));
-        navBar.Controls.Add(_settingsBtn);
-        navBar.Controls.Add(CreateSpacerRight(2));
-        navBar.Controls.Add(privateBtn);
-        navBar.Controls.Add(CreateSpacerRight(2));
-        navBar.Controls.Add(_historyBtn);
-        navBar.Controls.Add(CreateSpacerRight(2));
-        navBar.Controls.Add(_downloadsBtn);
         navBar.Controls.Add(_ramLabel);
 
-        // NEW: Вертикальная панель кнопок справа сверху
-        var sidePanel = new RoundedPanel
+        // NEW: Кнопка меню (стрелочка) вместо вертикальной панели
+        var menuToggleBtn = new RoundedButton
         {
-            Width = 48,
+            IconName = "plus",
             Dock = DockStyle.Right,
-            CornerRadius = 12,
-            FillColor = BgToolbar,
-            BorderColor = BorderSubtle,
-            OuterBgColor = BgWindow,
-            Padding = new Padding(8, 8, 8, 8)
+            Width = 32,
+            Height = 32,
+            CornerRadius = 9,
+            ParentBgColor = BgToolbar,
+            NormalBackColor = BgToolbar,
+            HoverBackColor = BgTabHover,
+            PressedBackColor = BgTabActive,
+            ForeColor = TextMuted
         };
-        var sideLayout = new FlowLayoutPanel
+        menuToggleBtn.Click += (_, _) => ToggleMenuFlyout();
+        navBar.Controls.Add(menuToggleBtn);
+
+        // NEW: Выпадающее меню
+        _menuFlyout = new RoundedPanel
+        {
+            Width = 180,
+            Height = 160,
+            CornerRadius = 14,
+            FillColor = Color.FromArgb(26, 27, 32),
+            BorderColor = Color.FromArgb(62, 65, 76),
+            OuterBgColor = BgWindow,
+            Visible = false,
+            Padding = new Padding(8)
+        };
+        var menuLayout = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
-            BackColor = BgToolbar
+            BackColor = Color.FromArgb(26, 27, 32),
+            Padding = new Padding(4)
         };
-        var settingsBtn = new RoundedButton { IconName = "settings", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
-        settingsBtn.Click += async (_, _) => await OpenInternalPageAsync("about:settings");
-        var historyBtn = new RoundedButton { IconName = "arrow_left", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
-        historyBtn.Click += async (_, _) => await OpenInternalPageAsync("about:history");
-        var downloadsBtn = new RoundedButton { IconName = "download", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
-        downloadsBtn.Click += (_, _) => ToggleDownloadsFlyout();
-        var privateBtnSide = new RoundedButton { IconName = "shield", Width = 32, Height = 32, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = BgToolbar, HoverBackColor = BgTabHover, ForeColor = TextMuted };
-        privateBtnSide.Click += (_, _) => ShowPrivateModeWindow();
-        sideLayout.Controls.Add(settingsBtn);
-        sideLayout.Controls.Add(historyBtn);
-        sideLayout.Controls.Add(downloadsBtn);
-        sideLayout.Controls.Add(privateBtnSide);
-        sidePanel.Controls.Add(sideLayout);
+        var menuSettingsBtn = new RoundedButton { IconName = "settings", Text = "Настройки", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        menuSettingsBtn.Click += async (_, _) => { _menuFlyout.Visible = false; await OpenInternalPageAsync("about:settings"); };
+        var menuHistoryBtn = new RoundedButton { IconName = "arrow_left", Text = "История", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        menuHistoryBtn.Click += async (_, _) => { _menuFlyout.Visible = false; await OpenInternalPageAsync("about:history"); };
+        var menuDownloadsBtn = new RoundedButton { IconName = "download", Text = "Загрузки", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        menuDownloadsBtn.Click += (_, _) => { _menuFlyout.Visible = false; ToggleDownloadsFlyout(); };
+        var menuPrivateBtn = new RoundedButton { IconName = "shield", Text = "Приватный режим", Width = 164, Height = 32, CornerRadius = 8, ParentBgColor = Color.FromArgb(26, 27, 32), NormalBackColor = Color.FromArgb(26, 27, 32), HoverBackColor = BgTabHover, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f) };
+        menuPrivateBtn.Click += (_, _) => { _menuFlyout.Visible = false; ShowPrivateModeWindow(); };
+        menuLayout.Controls.Add(menuSettingsBtn);
+        menuLayout.Controls.Add(menuHistoryBtn);
+        menuLayout.Controls.Add(menuDownloadsBtn);
+        menuLayout.Controls.Add(menuPrivateBtn);
+        _menuFlyout.Controls.Add(menuLayout);
 
         _bookmarkBar = new Panel
         {
@@ -1108,11 +1123,12 @@ public class MainForm : Form
         RebuildBookmarksBar();
 
         _contentPanel = new Panel { Dock = DockStyle.Fill, BackColor = BgWindow };
-        _contentPanel.Controls.Add(sidePanel);
+        _contentPanel.Controls.Add(_menuFlyout);
         _contentPanel.Resize += (_, _) =>
         {
             LayoutWebViews();
             PositionDownloadsFlyout();
+            PositionMenuFlyout();
         };
 
         _splitDivider = new Panel
@@ -2067,6 +2083,25 @@ public class MainForm : Form
         _downloadsFlyout.Location = new Point(Math.Max(8, _contentPanel.ClientSize.Width - _downloadsFlyout.Width - 10), 6);
         _downloadsFlyout.BringToFront();
         if (_permissionFlyout.Visible) _permissionFlyout.BringToFront();
+    }
+
+    // NEW: Позиционирование меню
+    private void PositionMenuFlyout()
+    {
+        // Позиционируем меню под кнопкой меню (справа сверху)
+        _menuFlyout.Location = new Point(Math.Max(8, _contentPanel.ClientSize.Width - _menuFlyout.Width - 10), 10);
+        _menuFlyout.BringToFront();
+    }
+
+    // NEW: Переключение меню
+    private void ToggleMenuFlyout()
+    {
+        _menuFlyout.Visible = !_menuFlyout.Visible;
+        if (_menuFlyout.Visible)
+        {
+            PositionMenuFlyout();
+            _menuFlyout.BringToFront();
+        }
     }
 
     private void UpdateDownloadsButtonIndicator()

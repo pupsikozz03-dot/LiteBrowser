@@ -490,7 +490,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.11.2";
+    public const string CurrentVersion = "1.12.0";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -579,6 +579,7 @@ public class MainForm : Form
     private readonly RoundedButton _historyBtn;
     private readonly RoundedButton _settingsBtn;
     private readonly RoundedButton _downloadsBtn;
+    private RoundedButton? _privateBtn; // NEW: Приватный режим
     private readonly Label _ramLabel;
     private readonly Panel _contentPanel;
     private readonly Panel _splitDivider;
@@ -650,7 +651,7 @@ public class MainForm : Form
     public static readonly Color BorderSubtle = Color.FromArgb(48, 50, 58);
     public static readonly Color TextPrimary = Color.FromArgb(236, 237, 240);
     public static readonly Color TextMuted = Color.FromArgb(158, 162, 174);
-    public static readonly Color AccentColor = Color.FromArgb(99, 112, 245);
+    public static Color AccentColor = Color.FromArgb(99, 112, 245); // Made mutable for customization
 
     private static string ResolveDataDirectory()
     {
@@ -1357,7 +1358,7 @@ public class MainForm : Form
                         BorderColor = Color.FromArgb(46, 48, 56),
                         OuterBgColor = Color.FromArgb(26, 27, 32),
                         Margin = new Padding(0, 0, 0, 6),
-                        Padding = new Padding(12, 8)
+                        Padding = new Padding(12, 8, 12, 8)
                     };
                     var title = new Label { Text = tab.Title, Dock = DockStyle.Fill, ForeColor = TextPrimary, Font = new Font("Segoe UI", 9f), BackColor = BgToolbar };
                     var goBtn = new RoundedButton { Text = "Перейти", Width = 70, Height = 26, CornerRadius = 8, ParentBgColor = BgToolbar, NormalBackColor = AccentColor, ForeColor = Color.White, Font = new Font("Segoe UI", 8f) };
@@ -1381,13 +1382,13 @@ public class MainForm : Form
         if (_isPrivateMode)
         {
             Text = "LiteBrowser 🔒";
-            privateBtn.ForeColor = AccentColor;
+            if (_privateBtn != null) _privateBtn.ForeColor = AccentColor;
             MessageBox.Show(this, "Приватный режим включён. История и кэш не сохраняются.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         else
         {
             Text = "LiteBrowser";
-            privateBtn.ForeColor = TextMuted;
+            if (_privateBtn != null) _privateBtn.ForeColor = TextMuted;
             MessageBox.Show(this, "Приватный режим отключён.", "Приватный режим", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }

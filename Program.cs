@@ -286,7 +286,7 @@ public sealed class RoundedButton : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Cursor = Cursors.Hand;
         ForeColor = Color.FromArgb(236, 237, 240);
-        Font = new Font("Segoe UI", 9.5f);
+        Font = new Font("Segoe UI", 10f);
     }
 
     public override Size GetPreferredSize(Size proposedSize)
@@ -515,7 +515,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.2";
+    public const string CurrentVersion = "1.14.3";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -1191,6 +1191,7 @@ public class MainForm : Form
 
         _contentPanel = new Panel { Dock = DockStyle.Fill, BackColor = BgWindow };
         _contentPanel.Controls.Add(_menuFlyout);
+        _contentPanel.Click += (_, _) => { if (_menuFlyout.Visible) _menuFlyout.Visible = false; };
         _contentPanel.Resize += (_, _) =>
         {
             LayoutWebViews();
@@ -2591,7 +2592,7 @@ public class MainForm : Form
             WindowState = FormWindowState.Maximized;
             _maxBtn.IconName = "restore";
             _maxBtn.Invalidate();
-            Padding = new Padding(0);
+            Padding = new Padding(0); // FIX: Убран отступ в полноэкранном режиме
         }
     }
 
@@ -2749,6 +2750,7 @@ public class MainForm : Form
         header.TabSelected += (_, _) => SwitchTab(tab);
         header.TabCloseRequested += (_, _) => CloseTab(tab);
         header.TabContextRequested += (_, pt) => ShowTabContextMenu(tab, header.PointToScreen(pt));
+        header.TabReorderRequested += (_, direction) => ReorderTab(tab, direction);
 
         tab.Header = header;
         _tabs.Add(tab);
@@ -3482,6 +3484,26 @@ public class MainForm : Form
             SwitchTab(_tabs[Math.Max(0, idx - 1)]);
         else
             LayoutWebViews();
+    }
+
+    // NEW: Изменение порядка вкладок
+    private void ReorderTab(TabItem tab, int direction)
+    {
+        int idx = _tabs.IndexOf(tab);
+        if (idx < 0) return;
+
+        int newIdx = idx + direction;
+        if (newIdx < 0 || newIdx >= _tabs.Count) return;
+
+        _tabs.RemoveAt(idx);
+        _tabs.Insert(newIdx, tab);
+
+        // Перемещаем в UI
+        _tabStrip.Controls.RemoveAt(idx);
+        _tabStrip.Controls.Add(tab.Header);
+        _tabStrip.Controls.SetChildIndex(tab.Header, newIdx);
+
+        LayoutTabs();
     }
 
     private void ShowTabContextMenu(TabItem tab, Point screenLocation)
@@ -4770,11 +4792,15 @@ public sealed class TabHeaderControl : Control
     private readonly TabItem _tab;
     private bool _hovered;
     private bool _closeHovered;
+    private bool _isDragging;
+    private int _dragStartX;
+    private int _dragThreshold = 20; // Порог для начала drag
 
     public bool IsActive { get; set; }
     public event EventHandler? TabSelected;
     public event EventHandler? TabCloseRequested;
     public event EventHandler<Point>? TabContextRequested;
+    public event EventHandler<int>? TabReorderRequested; // Для изменения порядка
 
     public TabHeaderControl(TabItem tab)
     {
@@ -4788,6 +4814,16 @@ public sealed class TabHeaderControl : Control
     protected override void OnMouseEnter(EventArgs e) { _hovered = true; Invalidate(); }
     protected override void OnMouseLeave(EventArgs e) { _hovered = false; _closeHovered = false; Invalidate(); }
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && !CloseButtonRect.Contains(e.Location))
+        {
+            _isDragging = true;
+            _dragStartX = e.X;
+        }
+        base.OnMouseDown(e);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         bool overClose = CloseButtonRect.Contains(e.Location);
@@ -4796,10 +4832,23 @@ public sealed class TabHeaderControl : Control
             _closeHovered = overClose;
             Invalidate();
         }
+
+        if (_isDragging && e.Button == MouseButtons.Left)
+        {
+            int deltaX = e.X - _dragStartX;
+            if (Math.Abs(deltaX) > _dragThreshold)
+            {
+                // Триггер reorder
+                int direction = deltaX > 0 ? 1 : -1;
+                TabReorderRequested?.Invoke(this, direction);
+                _isDragging = false;
+            }
+        }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        _isDragging = false;
         if (e.Button == MouseButtons.Middle)
         {
             TabCloseRequested?.Invoke(this, EventArgs.Empty);

@@ -515,7 +515,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.5";
+    public const string CurrentVersion = "1.14.6";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -3497,6 +3497,26 @@ public class MainForm : Form
             LayoutWebViews();
     }
 
+    // NEW: Перемещение вкладки влево/вправо через контекстное меню
+    private void MoveTab(TabItem tab, int direction)
+    {
+        int idx = _tabs.IndexOf(tab);
+        if (idx < 0) return;
+
+        int newIdx = idx + direction;
+        if (newIdx < 0 || newIdx >= _tabs.Count) return;
+
+        _tabs.RemoveAt(idx);
+        _tabs.Insert(newIdx, tab);
+
+        // Перемещаем в UI
+        _tabStrip.Controls.RemoveAt(idx);
+        _tabStrip.Controls.Add(tab.Header);
+        _tabStrip.Controls.SetChildIndex(tab.Header, newIdx);
+
+        LayoutTabs();
+    }
+
     private void ShowTabContextMenu(TabItem tab, Point screenLocation)
     {
         var menu = new ContextMenuStrip
@@ -3595,6 +3615,20 @@ public class MainForm : Form
             }
         };
         menu.Items.Add(muteItem);
+
+        menu.Items.Add(new ToolStripSeparator());
+
+        // NEW: Перемещение вкладки влево/вправо
+        int tabIdx = _tabs.IndexOf(tab);
+        var moveLeftItem = new ToolStripMenuItem("⬅  Переместить влево");
+        moveLeftItem.Enabled = tabIdx > 0;
+        moveLeftItem.Click += (_, _) => MoveTab(tab, -1);
+        menu.Items.Add(moveLeftItem);
+
+        var moveRightItem = new ToolStripMenuItem("➡  Переместить вправо");
+        moveRightItem.Enabled = tabIdx < _tabs.Count - 1;
+        moveRightItem.Click += (_, _) => MoveTab(tab, 1);
+        menu.Items.Add(moveRightItem);
 
         menu.Items.Add(new ToolStripSeparator());
 

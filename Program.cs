@@ -515,7 +515,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.6";
+    public const string CurrentVersion = "1.14.7";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -3509,11 +3509,7 @@ public class MainForm : Form
         _tabs.RemoveAt(idx);
         _tabs.Insert(newIdx, tab);
 
-        // Перемещаем в UI
-        _tabStrip.Controls.RemoveAt(idx);
-        _tabStrip.Controls.Add(tab.Header);
-        _tabStrip.Controls.SetChildIndex(tab.Header, newIdx);
-
+        // Перестраиваем панель вкладок полностью для корректного отображения
         LayoutTabs();
     }
 

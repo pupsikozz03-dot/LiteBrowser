@@ -515,7 +515,7 @@ public class TabItem
 
 public class MainForm : Form
 {
-    public const string CurrentVersion = "1.14.3";
+    public const string CurrentVersion = "1.14.4";
     private const string GitHubLatestReleaseApi = "https://api.github.com/repos/pupsikozz03-dot/LiteBrowser/releases/latest";
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -3216,7 +3216,19 @@ public class MainForm : Form
         {
             if (tab.Url == "about:settings") tab.Title = "Настройки";
             else if (tab.Url == "about:history") tab.Title = "История";
-            else tab.Title = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
+            else
+            {
+                string rawTitle = string.IsNullOrWhiteSpace(wv.CoreWebView2.DocumentTitle) ? "Вкладка" : wv.CoreWebView2.DocumentTitle;
+                // FIX: Декодируем URL-encoded заголовки (кириллица отображалась как %D0%91...)
+                try
+                {
+                    tab.Title = Uri.UnescapeDataString(rawTitle);
+                }
+                catch
+                {
+                    tab.Title = rawTitle;
+                }
+            }
             header.Invalidate();
         };
 
